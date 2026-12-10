@@ -4527,6 +4527,48 @@ return {
 		end
 	},
 	{
+		name = "inform: http_post stops reading a response past http.MAX_RESPONSE",
+		fn = function()
+			-- An endless or huge response grew the read buffer until the AP
+			-- ran out of memory. The count includes the final partial read.
+			local http = require("unifi.http")
+			local function run(chunks, max)
+				local o_sock, o_max, o_hp = package.loaded.socket, http.MAX_RESPONSE, inform._http_post
+				local reads, closed = 0, 0
+				local tcp = {
+					settimeout = function() end, connect = function() return 1 end,
+					send = function() return 1 end, close = function() closed = closed + 1 end,
+					receive = function()
+						reads = reads + 1
+						if reads > 1000 then return nil, "closed", "" end  -- stop the old code
+						local c = chunks(reads)
+						if c then return c end
+						return nil, "closed", "TAIL"
+					end,
+				}
+				package.loaded.socket = { tcp = function() return tcp end }
+				http.MAX_RESPONSE, inform._http_post = max, nil
+				local ok, resp, err = pcall(inform.http_post, "http://192.0.2.10:8080/inform", "body")
+				package.loaded.socket, http.MAX_RESPONSE, inform._http_post = o_sock, o_max, o_hp
+				assert_true(ok, tostring(resp))
+				return resp, err, reads, closed
+			end
+			local resp, err, reads, closed = run(function() return string.rep("x", 4096) end, 16384)
+			assert_nil(resp, "no body for an endless response")
+			assert_true(tostring(err):find("over 16384 bytes", 1, true) ~= nil, "and says why: " .. tostring(err))
+			assert_eq(reads, 5, "stopped at the read that crossed the bound")
+			assert_eq(closed, 1, "and closed the socket once")
+
+			-- A body that fits only without its final partial read is refused too.
+			local head = "HTTP/1.0 200 OK\r\n\r\n"
+			local function one(n) if n == 1 then return head .. string.rep("b", 10) end end
+			resp, err = run(one, #head + 13)
+			assert_nil(resp, "the partial tail counts toward the bound")
+			resp, err = run(one, #head + 14)
+			assert_eq(resp, string.rep("b", 10) .. "TAIL", "at the bound the body comes back whole")
+		end
+	},
+	{
 		name = "inform packet: parse_packet inflates a zlib-compressed response",
 		fn = function()
 			-- The in-tree pure-Lua inflater on the parse path. The fixture is a real zlib stream

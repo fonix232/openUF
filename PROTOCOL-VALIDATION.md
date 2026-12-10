@@ -559,6 +559,12 @@ AES-128-CBC + PKCS#7, and the default `http://unifi:8080/inform` URL all match o
 implementation and fxkr/unifi-protocol-reverse-engineering's published documentation.
 `PKT_VERSION` is 1; the GCM AAD is the 40-byte header.
 
+**A response is bounded at 1 MiB**, both as read off the socket and as decompressed
+(`unifi/http.lua`'s `MAX_RESPONSE`, `unifi/inflate.lua`'s `MAX_OUTPUT`); anything larger is a
+failed inform. A full config push is a few KB (largest lab push 4.5 KB). This is openUF's own
+bound, with no firmware analog (6.8.2 never inflates responses): before adoption the key is the
+public default, so anyone on the path could otherwise send a zlib bomb.
+
 `mgmt_cfg` is a newline-delimited `key=value` **string**, not JSON.
 
 ### The GCM provisioning gate

@@ -6,6 +6,12 @@
 
 local M = {}
 
+-- Largest inform response read, headers included. A full config push is a few
+-- KB; this bounds a runaway or hostile peer (before adoption the key is the
+-- public default), not a size any controller sends. inflate.lua's MAX_OUTPUT
+-- is the same number for the decompressed payload.
+M.MAX_RESPONSE = 1024 * 1024
+
 -- POST a binary payload to the inform URL.
 -- Returns the raw response body or nil, error_msg.
 function M.post(url, body)
@@ -68,15 +74,21 @@ function M.post(url, body)
 	-- always smaller than one read, so the body lives entirely in that `partial`
 	-- third value — it must be captured or every response is silently lost
 	-- ("HTTP nil") and adoption never completes.
-	local response = {}
+	-- `got` bounds it: a peer that never stops sending would otherwise grow
+	-- this until the AP runs out of memory.
+	local response, got, max = {}, 0, M.MAX_RESPONSE
 	while true do
 		local chunk, recv_err, partial = tcp:receive(4096)
-		if chunk then
-			response[#response + 1] = chunk
-		else
-			if partial and #partial > 0 then
-				response[#response + 1] = partial
+		chunk = chunk or partial
+		if chunk and #chunk > 0 then
+			got = got + #chunk
+			if got > max then
+				tcp:close()
+				return nil, "response over " .. max .. " bytes -- dropped"
 			end
+			response[#response + 1] = chunk
+		end
+		if recv_err then
 			if recv_err ~= "closed" then
 				tcp:close()
 				return nil, "recv error: " .. tostring(recv_err)
