@@ -65,7 +65,9 @@ adopt_account() {
 	[ -f "$STATE_DIR/state.json" ] || : > "$STATE_DIR/state.json"
 	chgrp "$gid" "$STATE_DIR" "$STATE_DIR/state.json"
 	chmod g+w "$STATE_DIR"
-	chmod 664 "$STATE_DIR/state.json"
+	# 0660, not 0664: it holds the authkey. state.lua keeps this mode and
+	# group on every save (its share_group).
+	chmod 660 "$STATE_DIR/state.json"
 	logger -t openuf "created the SSH adoption account ($ADOPT_USER/ubnt); it locks once adopted"
 }
 

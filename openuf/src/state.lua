@@ -252,8 +252,35 @@ end
 -- over SSH) saves through this same module while the daemon runs.
 -- M.last_written is the text this process last wrote, so the daemon can
 -- tell its own save from an external one (inform._reload_if_changed).
+--
+-- The file holds the authkey, so it is not left at the umask's 0644: the
+-- EMPTY temp file is restricted before the body goes in, and the rename
+-- carries that mode over. One fork per save; saves follow controller events,
+-- not the heartbeat. Not a umask on the whole daemon: hostapd reads files the
+-- daemon writes (the macvlan accept files next to this one).
 M._open = io.open
+M._execute = os.execute
 M.last_written = nil
+
+-- nil: state.json is owner-only (0600). A group name: 0660 with that group,
+-- for the SSH adoption account (openuf.init's adopt_account), which runs
+-- syswrapper set-adopt as a non-root member of group "openuf" and must read
+-- the file before rewriting it. inform.lua and syswrapper set it from the
+-- ssh_adopt option.
+M.share_group = nil
+M.SHARE_GROUP = "openuf"
+
+-- chmod 600 first, so a failed chgrp leaves the file owner-only, never wider.
+local function restrict(path)
+	local q = "'" .. path .. "'"
+	local cmd = "chmod 600 " .. q
+	local g = M.share_group
+	if type(g) == "string" and g:find("^[%w_%-]+$") then
+		cmd = cmd .. " && chgrp " .. g .. " " .. q .. " && chmod 660 " .. q
+	end
+	local r = M._execute(cmd .. " 2>/dev/null")
+	return r == true or r == 0
+end
 
 local pid_cache
 local function pid()
@@ -278,6 +305,9 @@ function M.save(st)
 		if not f then
 			error("state.save: cannot write to " .. tmp)
 		end
+	end
+	if not restrict(tmp) then
+		io.stderr:write("state: cannot restrict the mode of " .. tmp .. "\n")
 	end
 	local wrote, werr = f:write(text)
 	local closed, cerr = f:close()

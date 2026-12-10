@@ -784,6 +784,12 @@ overlay) is an error that leaves the old file in place. That matters because a
 comes back up unadopted, with the well-known key. If that ever happens it is
 announced on stderr rather than passed off as a fresh install.
 
+The file holds the authkey, so it is `0600`, or `0660` with group `openuf` when
+`ssh_adopt` is on (that account reads it before `set-adopt` rewrites it). Every
+save sets the mode before the key is written. An older install left it `0644`
+(`0664` with `ssh_adopt`); the package's install or upgrade removes the world
+bits at once.
+
 
 ```json
 {

@@ -158,6 +158,31 @@ return {
 		end
 	},
 	{
+		name = "syswrapper: with ssh_adopt on, its save keeps state.json shared with the account's group",
+		fn = function()
+			local conf = dofile("src/config.lua")
+			local orig = conf._cursor
+			local function share_with(opts)
+				package.loaded["uci"] = {cursor = function()
+					return {get_all = function() return opts end}
+				end}
+				local st = require("state")
+				st.share_group = nil
+				sw._set_state(nil)
+				local got = sw._load_state().share_group
+				st.share_group = nil
+				return got
+			end
+			local on = share_with({ssh_adopt = "1"})
+			local off = share_with({ssh_adopt = "0"})
+			package.loaded["uci"] = nil
+			conf._cursor = orig
+			sw._set_state(state)
+			assert_eq(on, "openuf", "the account reads state.json before rewriting it")
+			assert_nil(off, "no account: owner-only")
+		end
+	},
+	{
 		name = "syswrapper: 11k-scan leaves a dated request for the daemon",
 		fn = function()
 			local file = "/tmp/openuf_test_11k_request"

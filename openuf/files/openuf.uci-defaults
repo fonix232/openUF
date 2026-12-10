@@ -27,6 +27,11 @@ done
 [ -f /etc/openuf/local.lua ] && logger -t openuf \
 	"/etc/openuf/local.lua is deprecated and will not be read by the next release: move it to /etc/config/openuf or /etc/openuf/local.json (USAGE.md section 3)"
 
+# An older install left state.json (the authkey) world-readable. The daemon's
+# next save fixes the mode; this covers the time until then. The group bits
+# stay: the SSH adoption account may read through them.
+[ -f /etc/openuf/state.json ] && chmod o= /etc/openuf/state.json
+
 # The SSH adoption account's shell moved with the code.
 sed -i 's#:/opt/openuf/hook/adopt-shell.sh$#:/usr/share/openuf/hook/adopt-shell.sh#' /etc/passwd
 

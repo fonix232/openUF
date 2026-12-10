@@ -2017,7 +2017,15 @@ function M._reprovision_on_settings_change(st, cfg)
 	return changed
 end
 
+-- state.json holds the authkey: owner-only, unless the SSH adoption account
+-- must read it too (state.lua's share_group).
+function M._set_state_sharing(cfg)
+	local user = cfg and cfg.config and cfg.config.bootstrap_adopt_user
+	M._state.share_group = user and M._state.SHARE_GROUP or nil
+end
+
 function M.run(cfg, ufhw)
+	M._set_state_sharing(cfg)
 	local st = state.load()
 	M._warn_debug_overrides(cfg)
 	pcall(M._reprovision_on_settings_change, st, cfg)

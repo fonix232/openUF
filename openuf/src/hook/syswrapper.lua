@@ -29,10 +29,14 @@ local state
 -- The state_file option (UCI openuf.main.state_file), so that this hook,
 -- inform.lua and announce.lua agree on where state.json is. Read on its own:
 -- config.load() would run the model map, which is not needed here.
-local function conf_state_file()
+local function conf_get(name)
 	local ok, conf = pcall(require, "config")
 	if not ok then return nil end
-	local v = conf.get("state_file")
+	return conf.get(name)
+end
+
+local function conf_state_file()
+	local v = conf_get("state_file")
 	return (type(v) == "string" and v ~= "") and v or nil
 end
 
@@ -42,6 +46,10 @@ local function load_state()
 	state = require("state")
 	local sf = conf_state_file()
 	if sf then state._state_file = sf end
+	-- The SSH adoption account reads state.json before set-adopt rewrites
+	-- it, so a save from here keeps the file shared with its group, as the
+	-- daemon's do (inform.lua's _set_state_sharing).
+	if conf_get("ssh_adopt") == true then state.share_group = state.SHARE_GROUP end
 	return state
 end
 
@@ -345,4 +353,5 @@ return {
 	is_url   = is_url,
 	_set_state = function(s) state = s end,
 	_conf_state_file = conf_state_file,
+	_load_state = load_state,
 }
