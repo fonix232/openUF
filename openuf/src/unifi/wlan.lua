@@ -523,6 +523,21 @@ function M.parse(sys_raw, caps)
 			skip_why = "its keys come from RADIUS (wpa.psk_radius=2) and the push "
 				.. "names no RADIUS server for it"
 		end
+
+		-- A WLAN with no key management at all is Enhanced Open, WEP or open,
+		-- in the firmware's order (ubntbox, firmware-confirmed for U7LR 6.8.2):
+		-- wpa3.support with wpa3.transition explicitly off is an OWE-only BSS
+		-- (an ABSENT transition counts as on, so that one stays open); then
+		-- aaa.<n>.security beginning "wep" is WEP; anything else is open.
+		-- OpenWrt's hostapd is built without WEP ("unsupported WEP
+		-- parameter"), and it must not come up open instead, so it is skipped.
+		local owe_only = akm == "" and wire.bool(a["wpa3.support"]) == true
+			and wire.bool(a["wpa3.transition"]) == false
+		if akm == "" and not owe_only and not skip_why and type(a.security) == "string"
+				and a.security:sub(1, 3) == "wep" then
+			skip_why = ("it is WEP (security=%s), which OpenWrt's hostapd cannot run, "
+				.. "and it must not come up as an open network"):format(a.security)
+		end
 		if skip_why and w.ssid and not backhaul_role then
 			io.stderr:write(("inform: skipping WLAN %q -- %s\n"):format(w.ssid, skip_why))
 		end
@@ -530,11 +545,11 @@ function M.parse(sys_raw, caps)
 		if w.ssid and w.parent and not skip_why and not backhaul_role
 				and not (a.devname and owe_hidden_half[a.devname]) then
 			local security = "open"
-			-- Enhanced Open: the akm is the only marker. It carries no
-			-- aaa.<n>.wpa and no psk. The pmf.* keys that do come along
+			-- Enhanced Open: marked by the OWE akm, or by owe_only above. It
+			-- carries no aaa.<n>.wpa and no psk. The pmf.* keys that do come along
 			-- cannot reach hostapd: OpenWrt's ap.uc forces ieee80211w=2 on
 			-- an OWE BSS and writes 0 on the open transition BSS.
-			if owe_transition or (a.wpa == nil and akm:find("OWE", 1, true)) then
+			if owe_transition or owe_only or (a.wpa == nil and akm:find("OWE", 1, true)) then
 				security = "owe"
 			elseif a.wpa == "2" or a.wpa == "3" then
 				local has_sae = akm:find("SAE", 1, true) ~= nil
