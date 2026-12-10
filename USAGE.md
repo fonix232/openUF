@@ -2186,6 +2186,14 @@ cannot apply stops cycling. `cfgversion_effective` always names the last push th
 cleanly; the controller's "last config applied successfully" compares the two. A network
 plan that is rolled back (§ Controller-owned bridge) sets `cfgversion_effective` back as well.
 
+The WiFi pass is first retried at once: a pass that fails (a raise, or a UCI commit libuci
+refuses) is applied once more from scratch, as the UniFi firmware falls back from a fast
+apply to one full provision (U7LR 6.8.2). `logread | grep "wifi apply failed"` with no
+`full provision failed too` after it is a transient failure the retry recovered from. Only
+when both fail does the push count as failed above. The adoption push, and a Force
+Provision of the version the device already has, are never held back, so for them this
+retry is the only one.
+
 ### Updating openUF in place
 
 `apk upgrade` from the package feed (§ 2). From a development machine,

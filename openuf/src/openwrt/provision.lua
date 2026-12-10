@@ -797,17 +797,30 @@ function M.handle(ctx, json_str, st, cfg)
 					end
 					ctx._usteer.set_enabled(steering_active, cfg, roam_assist_active)
 					ctx._usteer_filter_next = 0   -- re-check the sync filter next tick
-					local ok_ac, err_ac = pcall(ufuci.apply_config,
-						{radio_table = radio_table, vap_table = vap_table, network_table = {}},
-						cfg, {band_steering_active = steering_active,
-							roam_assist_active = roam_assist_active,
-							device_name = device_name, keep_vlans = port_vlans,
-							netmodel = netplan,
-							peer_ie = ctx._sysinfo.peer_ie_hex(st and st.mac),
-							backhaul = backhaul_plan})
+					local push = {radio_table = radio_table, vap_table = vap_table, network_table = {}}
+					local opts = {band_steering_active = steering_active,
+						roam_assist_active = roam_assist_active,
+						device_name = device_name, keep_vlans = port_vlans,
+						netmodel = netplan,
+						peer_ie = ctx._sysinfo.peer_ie_hex(st and st.mac),
+						backhaul = backhaul_plan}
+					local ok_ac, err_ac = pcall(ufuci.apply_config, push, cfg, opts)
+					-- As the firmware does (syswrapper.sh apply-config, U7LR
+					-- 6.8.2): a failed fast apply falls back to ONE full
+					-- provision. apply_config rebuilds every openuf_ section
+					-- from the push, so that is the same call again. Without it
+					-- the adoption push and a Force Provision of the same
+					-- cfgversion, which _settle_cfgversion does not hold back,
+					-- were never retried.
+					if not ok_ac then
+						io.stderr:write("inform: wifi apply failed (" .. tostring(err_ac)
+							.. "), retrying as a full provision\n")
+						ok_ac, err_ac = pcall(ufuci.apply_config, push, cfg, opts)
+					end
 					if ctx._deny_reloaded then ctx._deny_reloaded() end  -- apply_config ran `wifi reload`
 					if not ok_ac then
-						io.stderr:write("inform: WiFi config failed: " .. tostring(err_ac) .. "\n")
+						io.stderr:write("inform: full provision failed too (" .. tostring(err_ac)
+							.. "); the WLANs keep their previous config\n")
 						apply_ok = false
 					elseif st and M.record_lock2ap(st, vap_table) then
 						-- Only what hostapd now enforces is announced to the

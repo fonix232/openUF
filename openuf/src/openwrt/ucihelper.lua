@@ -2532,9 +2532,14 @@ local function apply_config_body(resp, cfg, opts)
 		not (cfg and cfg.config and cfg.config.own_config == false))
 
 	-- Everything above wrote through the one cursor; netifd and wifi reload
-	-- read the file.
-	batch:commit("wireless")
+	-- read the file. libuci answers a failed commit with false and a message
+	-- rather than a raise; taken as success, the reload below would bring the
+	-- OLD config back up and the push would count as applied.
+	local committed, commit_err = batch:commit("wireless")
 	batch = nil
+	if committed == false then
+		error("uci commit wireless failed: " .. tostring(commit_err))
+	end
 
 	-- A VLAN bridge that only exists in UCI carries no traffic: netifd has to
 	-- be told, and `wifi reload` alone does not create a bridge device. Runs
