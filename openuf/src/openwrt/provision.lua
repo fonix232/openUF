@@ -706,41 +706,56 @@ function M.handle(ctx, json_str, st, cfg)
 					-- grant a new lease (confirmed live: this validation
 					-- container's Docker bridge has none -- udhcpc timed out
 					-- and left the interface with no address at all).
+					--
+					-- The record follows what the device runs, not what was
+					-- pushed (upstream f6632f7): a revert that was not made (a
+					-- refused commit, a rolled-back one) leaves the interface
+					-- static, so the record stays static, the startup reapply
+					-- keeps agreeing with UCI, and the next push tries again.
+					local reverted = true
 					if st.ip_mode == "static" and ctx._netmodel and lan_if then
-						local ok_a, changed = pcall(ctx._netmodel.apply_addressing, st, cfg, lan_if,
-							{dhcp = true}, st.ip)
-						if not ok_a then
-							io.stderr:write("inform: IP Settings: " .. tostring(changed) .. "\n")
-							apply_ok = false
+						local ok_a, changed, outcome = pcall(ctx._netmodel.apply_addressing, st, cfg,
+							lan_if, {dhcp = true}, st.ip)
+						if not ok_a or outcome == "failed" or outcome == "rejected" then
+							io.stderr:write("inform: IP Settings (DHCP) not applied on " .. lan_if
+								.. ", staying static" .. (ok_a and "" or (": " .. tostring(changed))) .. "\n")
+							apply_ok, reverted = false, false
+						else
+							ctx._populate_net_info(st, cfg)  -- re-read the freshly-leased address
 						end
-						ctx._populate_net_info(st, cfg)  -- re-read the freshly-leased address
 					end
-					st.ip_mode = "dhcp"
-					st.static_ip, st.static_netmask, st.static_gateway = nil, nil, nil
-					-- DNS is deliberately NOT touched here: the lease supplies
-					-- it, and rewriting resolv.conf on every steady-state "still
-					-- DHCP" push would fight the DHCP client for ownership --
-					-- the same hazard as the flush+re-lease guarded above.
-					st.static_dns = nil
+					if reverted then
+						st.ip_mode = "dhcp"
+						st.static_ip, st.static_netmask, st.static_gateway = nil, nil, nil
+						-- DNS is deliberately NOT touched here: the lease supplies
+						-- it, and rewriting resolv.conf on every steady-state "still
+						-- DHCP" push would fight the DHCP client for ownership --
+						-- the same hazard as the flush+re-lease guarded above.
+						st.static_dns = nil
+					end
 				else
-					st.ip_mode = "static"
-					st.static_ip, st.static_netmask, st.static_gateway = ip, netmask, gateway
-					st.static_dns = (#dns > 0) and dns or nil
 					local ok_a, changed, outcome = false, nil, nil
 					if ctx._netmodel and lan_if then
 						ok_a, changed, outcome = pcall(ctx._netmodel.apply_addressing, st, cfg, lan_if,
 							{static = {ip = ip, netmask = netmask, gateway = gateway, dns = dns}}, st.ip)
 					end
-					if not lan_if then
-						-- recorded only
-					elseif not ok_a then
-						io.stderr:write("inform: IP Settings: " .. tostring(changed) .. "\n")
-						apply_ok = false
-					elseif outcome == "failed" or outcome == "rejected" then
-						apply_ok = false
-					elseif changed then
-						st.ip = ip  -- known directly, no need to re-read the interface
-						ctx._sysinfo.forget_uplink_cache()
+					if ok_a and (outcome == "applied" or outcome == "unchanged") then
+						-- Recorded only once applied: a record of an address the
+						-- device never took would have the startup reapply and
+						-- the DHCP revert act on it.
+						st.ip_mode = "static"
+						st.static_ip, st.static_netmask, st.static_gateway = ip, netmask, gateway
+						st.static_dns = (#dns > 0) and dns or nil
+						if changed then
+							st.ip = ip  -- known directly, no need to re-read the interface
+							ctx._sysinfo.forget_uplink_cache()
+						end
+					else
+						io.stderr:write("inform: IP Settings (static " .. ip .. ") not applied on "
+							.. tostring(lan_if) .. (ok_a and "" or (": " .. tostring(changed))) .. "\n")
+						-- No board interface: nothing could ever apply it, and
+						-- a re-push would change nothing.
+						if lan_if then apply_ok = false end
 					end
 				end
 				-- Persisted HERE, not at the end of handle_response.

@@ -788,6 +788,58 @@ return {
 		end
 	},
 	{
+		name = "inform packet: a static push that could not be applied is not recorded",
+		fn = function()
+			-- Recorded first, a refused commit still drove the startup
+			-- reapply and the DHCP revert (upstream f6632f7).
+			local cfg = {net = {lan_cpueth = "eth0"}}
+			local resp = '{"_type":"setparam","system_cfg":"netconf.1.ip=172.19.0.50\\n'
+				.. 'netconf.1.netmask=255.255.255.0\\nroute.1.gateway=172.19.0.1\\n"}'
+			for _, outcome in ipairs({"failed", "rejected"}) do
+				local st = sample_state({ip = "172.19.0.2"})
+				local log = with_stderr(function()
+					with_addressing(function() inform.handle_response(resp, st, cfg) end, outcome)
+				end)
+				assert_nil(st.ip_mode, outcome .. ": no ip_mode")
+				assert_nil(st.static_ip, outcome .. ": no static_ip")
+				assert_eq(st.ip, "172.19.0.2", outcome .. ": the address in use stays reported")
+				assert_true(log:find("not applied on lan", 1, true) ~= nil, outcome .. ": logged")
+			end
+			-- A static push the interface already has is recorded.
+			local st = sample_state()
+			with_addressing(function() inform.handle_response(resp, st, cfg) end, "unchanged")
+			assert_eq(st.ip_mode, "static", "unchanged: recorded")
+			assert_eq(st.static_ip, "172.19.0.50", "unchanged: with its address")
+		end
+	},
+	{
+		name = "inform packet: a DHCP revert that could not be applied keeps the static record",
+		fn = function()
+			local cfg = {net = {lan_cpueth = "eth0"}}
+			local resp = '{"_type":"setparam","system_cfg":"netconf.1.ip=172.19.0.2\\n'
+				.. 'dhcpc.1.status=enabled\\ndhcpc.1.devname=br0\\n"}'
+			local orig_pop = inform._populate_net_info
+			local reread = 0
+			inform._populate_net_info = function() reread = reread + 1 end
+			local ok, err = pcall(function()
+				for _, outcome in ipairs({"failed", "rejected"}) do
+					local st = sample_state({ip_mode = "static", static_ip = "172.19.0.50"})
+					local calls
+					local log = with_stderr(function()
+						calls = with_addressing(function() inform.handle_response(resp, st, cfg) end, outcome)
+					end)
+					assert_eq(#calls, 1, outcome .. ": the revert was tried")
+					assert_eq(st.ip_mode, "static", outcome .. ": still static, as UCI is")
+					assert_eq(st.static_ip, "172.19.0.50", outcome .. ": and the address with it")
+					assert_true(log:find("staying static", 1, true) ~= nil, outcome .. ": logged")
+				end
+				assert_eq(reread, 0, "no lease to re-read")
+			end)
+			inform._populate_net_info = orig_pop
+			if not ok then error(err, 0) end
+		end
+	},
+	{
 		-- The address lives in UCI, so a reboot keeps it; the startup check
 		-- converges a state.json that says static with a UCI that does not
 		-- (an upgrade from the `ip addr` days).
@@ -1591,21 +1643,22 @@ return {
 		end
 	},
 	{
-		name = "inform packet: handle_response records but does not apply a static IP without cfg.net",
+		name = "inform packet: handle_response neither applies nor records a static IP without cfg.net",
 		fn = function()
 			-- Same nil-safety convention as cfg.led -- absent per-model
-			-- interface config means nothing touches the host. The blob is
-			-- NOT fully ignored, though (the old test name overstated): the
-			-- static intent is still recorded in state so a later push/reload
-			-- knows the controller's assignment. Pin both halves: recorded
-			-- yes, applied no.
+			-- interface config means nothing touches the host. Nor is it
+			-- recorded: the record is what the device runs (upstream f6632f7),
+			-- and the startup reapply and the DHCP revert act on it.
 			local st = sample_state()
 			local resp = '{"_type":"setparam","system_cfg":"netconf.1.ip=172.19.0.50\\n"}'
-			local ok
-			local cmds = with_addressing(function() ok = pcall(inform.handle_response, resp, st, nil) end)
+			local ok, cmds
+			local log = with_stderr(function()
+				cmds = with_addressing(function() ok = pcall(inform.handle_response, resp, st, nil) end)
+			end)
+			assert_true(log:find("not applied", 1, true) ~= nil, "and says so")
 			assert_true(ok, "no error without cfg")
-			assert_eq(st.ip_mode, "static", "static intent still recorded in state")
-			assert_eq(st.static_ip, "172.19.0.50", "static address recorded")
+			assert_nil(st.ip_mode, "no static mode recorded")
+			assert_nil(st.static_ip, "no static address recorded")
 			assert_eq(#cmds, 0, "no interface command issued without cfg.net")
 			assert_eq(st.ip, "192.168.1.100", "live st.ip untouched")
 		end
