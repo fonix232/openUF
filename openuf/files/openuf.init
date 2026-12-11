@@ -26,40 +26,57 @@ ADOPT_GECOS="openuf bootstrap adoption"
 # once the device is adopted and unlocks it after a factory reset; this only
 # creates it, or removes it when the option is off. Never touches a ubnt
 # account openUF did not create.
+#
+# dropbear accepts a login only when the account's shell is listed in
+# /etc/shells ("User 'ubnt' has invalid shell, rejected", before the password
+# is asked), and OpenWrt's lists only /bin/ash. sysupgrade keeps the file.
+shells_add() {
+	grep -qxF "$1" /etc/shells 2>/dev/null && return 0
+	if [ ! -f /etc/shells ]; then
+		# musl reads a missing file as "/bin/sh and /bin/csh"; root's shell is
+		# /bin/ash. A file with only this line would take those away.
+		printf '/bin/sh\n/bin/ash\n' > /etc/shells
+	elif [ -s /etc/shells ] && [ -n "$(tail -c 1 /etc/shells)" ]; then
+		echo >> /etc/shells
+	fi
+	echo "$1" >> /etc/shells
+}
+
 adopt_account() {
-	local want uid gid
+	local want uid gid shell="$OPENUF_DIR/hook/adopt-shell.sh"
 	config_get_bool want main ssh_adopt 0
 	if [ "$want" != 1 ]; then
 		if grep -q "^$ADOPT_USER:[^:]*:[0-9]*:[0-9]*:$ADOPT_GECOS:" /etc/passwd 2>/dev/null; then
 			sed -i "/^$ADOPT_USER:/d" /etc/passwd /etc/shadow
 			sed -i '/^openuf:/d' /etc/group
+			sed -i "\#^$shell\$#d" /etc/shells 2>/dev/null
 			# The forwarding the account's unlock switched off comes back.
 			sh "$OPENUF_DIR/hook/ssh-forwarding.sh" restore
 			logger -t openuf "removed the SSH adoption account ($ADOPT_USER)"
 		fi
 		return 0
 	fi
-	grep -q "^$ADOPT_USER:" /etc/passwd 2>/dev/null && return 0
-	# The password hash needs `openssl passwd` (openssl-util, ~0.9 MiB, not a
-	# dependency: most installs adopt over L3 and never use this). Without it
-	# there is no account rather than one nobody can log in to.
-	local hash
-	hash=$(openssl passwd -6 ubnt 2>/dev/null)
-	case "$hash" in
-	'$6$'*) ;;
-	*)
-		logger -t openuf -p daemon.err "ssh_adopt is on, but no password hash can be made (apk add openssl-util); the SSH adoption account was not created"
+	if grep -q "^$ADOPT_USER:" /etc/passwd 2>/dev/null; then
+		# An account an older openUF made is not listed in /etc/shells yet.
+		grep -q "^$ADOPT_USER:[^:]*:[0-9]*:[0-9]*:$ADOPT_GECOS:" /etc/passwd && shells_add "$shell"
 		return 0
-		;;
-	esac
+	fi
 	gid=900
 	while grep -q "^[^:]*:[^:]*:$gid:" /etc/group 2>/dev/null; do gid=$((gid + 1)); done
 	grep -q '^openuf:' /etc/group || echo "openuf:x:$gid:" >> /etc/group
 	gid=$(sed -n 's/^openuf:[^:]*:\([0-9]*\):.*/\1/p' /etc/group)
 	uid=900
 	while awk -F: -v id="$uid" '$3==id{f=1} END{exit !f}' /etc/passwd 2>/dev/null; do uid=$((uid + 1)); done
-	echo "$ADOPT_USER:x:$uid:$gid:$ADOPT_GECOS:$STATE_DIR:$OPENUF_DIR/hook/adopt-shell.sh" >> /etc/passwd
-	echo "$ADOPT_USER:$hash:::::::" >> /etc/shadow
+	echo "$ADOPT_USER:x:$uid:$gid:$ADOPT_GECOS:$STATE_DIR:$shell" >> /etc/passwd
+	# Locked ("*") until busybox passwd sets it: OpenWrt ships no openssl CLI.
+	# A failure leaves no account rather than one nobody can log in to.
+	echo "$ADOPT_USER:*:::::::" >> /etc/shadow
+	if ! printf 'ubnt\nubnt\n' | passwd "$ADOPT_USER" >/dev/null 2>&1; then
+		sed -i "/^$ADOPT_USER:/d" /etc/passwd /etc/shadow
+		logger -t openuf -p daemon.err "ssh_adopt is on, but passwd could not set the password; the SSH adoption account was not created"
+		return 0
+	fi
+	shells_add "$shell"
 	# set-adopt writes state.json as that user.
 	mkdir -p "$STATE_DIR"
 	[ -f "$STATE_DIR/state.json" ] || : > "$STATE_DIR/state.json"

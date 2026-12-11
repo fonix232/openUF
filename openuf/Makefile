@@ -147,6 +147,7 @@ define Package/openuf/prerm
 if grep -q '^ubnt:[^:]*:[0-9]*:[0-9]*:openuf bootstrap adoption:' /etc/passwd 2>/dev/null; then
 	sed -i '/^ubnt:/d' /etc/passwd /etc/shadow
 	sed -i '/^openuf:/d' /etc/group
+	sed -i '\#^/usr/share/openuf/hook/adopt-shell.sh$$#d' /etc/shells
 fi
 # dropbear's TCP forwarding as the board had it (the account's unlock turned it off).
 [ -f /usr/share/openuf/hook/ssh-forwarding.sh ] && sh /usr/share/openuf/hook/ssh-forwarding.sh restore

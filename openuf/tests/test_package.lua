@@ -222,20 +222,28 @@ return {
 		end
 	},
 	{
-		name = "package: the SSH adoption account is never created without a real hash, and its removal restores forwarding",
+		name = "package: the SSH adoption account gets a password and a listed shell, or is not created; its removal undoes both",
 		fn = function()
 			-- adopt_account() from the init script, run in sh against a scratch
-			-- root: /etc paths moved, config_get_bool/logger/openssl stubbed.
+			-- root: /etc paths moved, config_get_bool/logger/passwd stubbed.
+			-- dropbear refuses a login whose shell is not in /etc/shells.
 			local init = read("files/openuf.init")
 			local fn = init:match("\n(adopt_account%(%) {\n.-\n})\n")
+			local add = init:match("\n(shells_add%(%) {\n.-\n})\n")
 			assert_not_nil(fn, "adopt_account found")
+			assert_not_nil(add, "shells_add found")
 			local root = os.tmpname()
 			os.remove(root)
 			os.execute("mkdir -p '" .. root .. "/bin' '" .. root .. "/etc/openuf' '" .. root .. "/share/hook'")
 			fn = fn:gsub("/etc/", root .. "/etc/")
-			local function run(want, openssl_out)
-				local f = assert(io.open(root .. "/bin/openssl", "w"))
-				f:write("#!/bin/sh\n" .. (openssl_out and ("echo '" .. openssl_out .. "'\n") or "exit 127\n"))
+			add = add:gsub("/etc/", root .. "/etc/")
+			local shell = root .. "/share/hook/adopt-shell.sh"
+			-- passwd_ok: busybox passwd sets the hash on the "*"-locked entry, or fails.
+			local function run(want, passwd_ok)
+				local f = assert(io.open(root .. "/bin/passwd", "w"))
+				f:write("#!/bin/sh\n" .. (passwd_ok
+					and ("cat >/dev/null; sed -i \"s/^$1:\\*:/$1:\\$5\\$salt\\$hash:/\" '" .. root .. "/etc/shadow'\n")
+					or "exit 1\n"))
 				f:close()
 				local h = assert(io.open(root .. "/share/hook/ssh-forwarding.sh", "w"))
 				h:write("echo \"$1\" >> '" .. root .. "/hook.log'\n")
@@ -249,13 +257,14 @@ return {
 					"config_get_bool() { eval \"$1=" .. want .. "\"; }",
 					"logger() { echo \"$*\" >> '" .. root .. "/log'; }",
 					"chgrp() { :; }",
+					add,
 					fn,
 					"adopt_account",
 				}, "\n")
 				local s = assert(io.open(root .. "/run.sh", "w"))
 				s:write(script .. "\n")
 				s:close()
-				os.execute("chmod +x '" .. root .. "/bin/openssl'; touch '" .. root .. "/etc/passwd' '"
+				os.execute("chmod +x '" .. root .. "/bin/passwd'; touch '" .. root .. "/etc/passwd' '"
 					.. root .. "/etc/shadow' '" .. root .. "/etc/group'; sh '" .. root .. "/run.sh'")
 			end
 			local function file(p)
@@ -265,17 +274,28 @@ return {
 				f:close()
 				return t
 			end
-			run(1, nil)                                 -- no openssl
-			local no_hash_passwd, no_hash_log = file("/etc/passwd"), file("/log")
-			run(1, "$6$salt$hash")
-			local made_shadow = file("/etc/shadow")
-			run(0, "$6$salt$hash")                      -- option turned off
-			local after_off, hook = file("/etc/passwd"), file("/hook.log")
+			run(1, false)                               -- passwd fails
+			local failed_passwd, failed_shadow, failed_log = file("/etc/passwd"), file("/etc/shadow"), file("/log")
+			local failed_shells = file("/etc/shells")
+			run(1, true)
+			local made_shadow, made_shells = file("/etc/shadow"), file("/etc/shells")
+			-- An account an older openUF made: in /etc/passwd, not in /etc/shells.
+			local w = assert(io.open(root .. "/etc/shells", "w")); w:write("/bin/ash"); w:close()
+			run(1, true)
+			local repaired = file("/etc/shells")
+			run(0, true)                                -- option turned off
+			local after_off, shells_off, hook = file("/etc/passwd"), file("/etc/shells"), file("/hook.log")
 			os.execute("rm -rf '" .. root .. "'")
-			assert_true(no_hash_passwd:find("ubnt", 1, true) == nil, "no hash: no account")
-			assert_contains(no_hash_log, "openssl-util", "and the log says what to install")
-			assert_contains(made_shadow, "ubnt:$6$salt$hash:", "with a hash: the account, with it")
+			assert_true(failed_passwd:find("ubnt", 1, true) == nil, "no password: no account")
+			assert_true(failed_shadow:find("ubnt", 1, true) == nil, "and no shadow line, blank or locked")
+			assert_contains(failed_log, "not created", "and the log says so")
+			assert_eq(failed_shells, "", "nor a shells line")
+			assert_contains(made_shadow, "ubnt:$5$salt$hash:", "with passwd: the account, with its hash")
+			assert_eq(made_shells, "/bin/sh\n/bin/ash\n" .. shell .. "\n",
+				"a missing /etc/shells is made with musl's defaults and the hook")
+			assert_eq(repaired, "/bin/ash\n" .. shell .. "\n", "an older account's shell is listed, on its own line")
 			assert_true(after_off:find("ubnt", 1, true) == nil, "turned off: removed")
+			assert_eq(shells_off, "/bin/ash\n", "with its shells line, and nothing else")
 			assert_contains(hook, "restore", "and dropbear's forwarding restored")
 			local prerm = read("Makefile"):match("define Package/openuf/prerm\n(.-)\nendef")
 			assert_contains(prerm, "ssh-forwarding.sh restore", "package removal restores it too")

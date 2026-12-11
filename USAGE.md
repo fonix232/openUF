@@ -710,12 +710,15 @@ uci set openuf.main.ssh_adopt=1 && uci commit openuf
 - This is entirely opt-in: with the option off (the default) the account is
   never created, and switching it off removes an account openUF created — the
   admin sets their own root password instead.
-- The password hash is made with `openssl passwd -6`, from **`openssl-util`**
-  (`apk add openssl-util`, ~0.9 MiB). It is not a dependency, since most installs
-  adopt over L3 and never need the account; without it the account is not created
-  and the log says so (before, it was created with no usable password).
+- The password is set with busybox `passwd` on a locked entry: OpenWrt ships no
+  `openssl` CLI by default. If `passwd` fails the account is not created and the log
+  says so (an older openUF needed `openssl-util` here).
+- dropbear refuses a login whose shell is missing from `/etc/shells`, so the hook
+  is listed there (sysupgrade keeps the file); an account an older openUF made is
+  listed at the next service start. The account needs dropbear's password login
+  (`PasswordAuth on`, the OpenWrt default).
 
-Removing the package removes the account too. Switching the option off and removing the
+Removing the package removes the account and its `/etc/shells` line too. Switching the option off and removing the
 package both restore dropbear's TCP forwarding settings, which the unlocked account had
 switched off.
 
@@ -2383,6 +2386,7 @@ grep -o '"mac":"[^"]*"' /etc/openuf/state.json # openUF's identity
 | `lldp_table` empty | `lldpd` not running — run `/etc/init.d/lldpd start` |
 | A wireless client shows no IP, hostname or IPv6 address | The AP knows a client's addresses only from its own caches: `cat /proc/net/arp` for the IPv4 address, `ip -6 neigh show` for the IPv6 ones (global and ULA only, link-local left out), and `/tmp/dhcp.leases` for the hostname, which exists only when this device runs the DHCP server. A bridged AP that never exchanges packets with the client has no entry, and its `sta_table` entry leaves the field out. With a UniFi OS gateway (UDM, UCG) connected in the site, the gateway sets the client's IP and its hostname wins over the AP's. Busybox `ip` lists the neighbour cache, so no extra package is needed |
 | Wired clients reach LAN peers but not the gateway or internet, while WiFi clients on the same AP are fine (DSA boards) | The VLAN-SSID bridge shares the physical uplink with `br-lan`, so the switch's single hardware FDB learns the router's MAC against the tagged port. openUF sets `learning '0'` on that port to prevent it — check `bridge fdb show` for the router's MAC carrying `offload` on `<uplink>.<vid>` instead of the bare uplink, and confirm `network.openuf_brport<vid>` exists |
+| Controller's SSH login as `ubnt` fails; `logread` shows dropbear's "User 'ubnt' has invalid shell, rejected" | An account an older openUF made, before its shell was listed in `/etc/shells`. `/etc/init.d/openuf restart` lists it. |
 | Bootstrap account (`ubnt`) doesn't lock after adoption, or doesn't re-enable after a factory reset | `inform.lua` must be running for this — it's what detects the state change and runs `passwd -l`/`-u` (see § SSH prerequisite). Check `/var/log/openuf.log`. |
 
 Log file: `/var/log/openuf.log`
