@@ -265,6 +265,55 @@ return {
 		end
 	},
 	{
+		name = "dnswatch: every set is capped, and only a table at the cap counts as current",
+		fn = function()
+			local dw = dofile("src/openwrt/dnswatch.lua")
+			-- `nft -t list table bridge openuf_ev`, every set at `size`, `skip` left out.
+			local function listing(size, skip)
+				local out = {"table bridge openuf_ev {"}
+				for _, s in ipairs(dw.SETS) do
+					if s ~= skip then
+						out[#out + 1] = "\tset " .. s .. " {\n\t\ttype ether_addr\n\t\tsize " .. size
+							.. "\n\t\tflags dynamic,timeout\n\t\ttimeout 1m10s\n\t}"
+					end
+				end
+				out[#out + 1] = "\tchain answers {\n\t\ttype filter hook forward priority filter; policy accept;\n\t}\n}"
+				return table.concat(out, "\n")
+			end
+			for _, s in ipairs(dw.SETS) do
+				assert_true(dw.RULESET:find("set " .. s .. " {%s+[^}]-size 4096") ~= nil, s .. " is capped at 4096")
+			end
+			assert_false(dw.table_current(listing("65535")), "an older openUF's uncapped table is stale")
+			assert_true(dw.table_current(listing("4096")), "every set at 4096")
+			assert_false(dw.table_current(listing("4096", "dnsfirst")), "a set missing")
+			assert_false(dw.table_current(""), "no table")
+
+			-- ensure(): keep a current table, install a missing one, rebuild a
+			-- stale one, and never rebuild a table this process built.
+			local text, cmds = "", {}
+			dw._exec = function(c) cmds[#cmds + 1] = c return 0 end
+			dw._popen = function(c)
+				cmds[#cmds + 1] = c
+				assert_true(c:find("nft -t list table bridge openuf_ev", 1, true) ~= nil,
+					"listed without elements: the check costs the same however full the sets are")
+				return text
+			end
+			local function run(l) text, cmds = l, {} return dw.ensure(), cmds end
+			local rs = io.stderr
+			io.stderr = {write = function() end}
+			local ok1, c1 = run(listing("4096"))
+			local ok2, c2 = run(listing("65535"))
+			local ok3, c3 = run(listing("65535"))
+			dw._built = false
+			local ok4, c4 = run("")
+			io.stderr = rs
+			assert_true(ok1 and #c1 == 1, "current: only listed, never rebuilt (that would empty the sets)")
+			assert_true(ok2 and c2[#c2]:find("^nft %-f ") ~= nil, "an older openUF's table is rebuilt")
+			assert_true(ok3 and #c3 == 1, "a table this process built that still reads stale is kept")
+			assert_true(ok4 and c4[#c4]:find("^nft %-f ") ~= nil, "a missing table is installed")
+		end
+	},
+	{
 		name = "dnswatch: the first DHCP ACK and DNS answer are dated from what remains of their timeout",
 		fn = function()
 			local dw = dofile("src/openwrt/dnswatch.lua")

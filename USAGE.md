@@ -1965,7 +1965,11 @@ measures them on the AP:
   every notification with success at once: with usteer running, hostapd waits for each
   subscriber's answer to an `auth` or `assoc` and rejects the client on a non-zero one;
 - the first DHCP ACK and DNS answer forwarded to each client from nftables (`table bridge
-  openuf_ev`), whose timed sets date the packet by what remains of the timeout.
+  openuf_ev`), whose timed sets date the packet by what remains of the timeout. Each set
+  holds at most 4096 MACs (the wired side's count too); a full set records nothing new
+  until elements expire, so a connection that starts then may go unreported. `nft -t list
+  table bridge openuf_ev` shows `size 4096` on both sets; a table an older openUF left is
+  rebuilt once (`rebuilding bridge openuf_ev` in the log).
 
 A connection with no DNS answer within a minute is not reported: the controller would drop
 an unverified success anyway. A wrong passphrase is a `failure` (`auth_failures` when SAE

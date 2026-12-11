@@ -31,6 +31,14 @@ M.NFT_FILE = "/tmp/openuf-ev.nft"
 -- Long enough for the slowest DNS answer the controller accepts (its deltas
 -- stop at one minute) to still be readable at the next heartbeat.
 M.TIMEOUT  = 70
+-- Elements per set. A set with no size gets the kernel's 65535, and every
+-- DNS answer the bridge forwards lands in dnsfirst, the wired side's
+-- included: a LAN host spoofing addresses could pin kernel memory for 131k
+-- elements across the two sets, and firsts() would parse every one. A full
+-- set adds nothing and the frame passes; only the timing of a client that
+-- connects meanwhile is missing.
+M.SET_SIZE = 4096
+M.SETS     = {"dhcpfirst", "dnsfirst"}
 
 M._exec  = function(cmd) return os.execute(cmd) end
 M._popen = function(cmd)
@@ -57,11 +65,13 @@ delete table bridge openuf_ev
 table bridge openuf_ev {
 	set dhcpfirst {
 		typeof @th,288,48
+		size %d
 		flags dynamic,timeout
 		timeout %ds
 	}
 	set dnsfirst {
 		type ether_addr
+		size %d
 		flags dynamic,timeout
 		timeout %ds
 	}
@@ -72,12 +82,35 @@ table bridge openuf_ev {
 		tcp sport 53 add @dnsfirst { ether daddr }
 	}
 }
-]]):format(M.TIMEOUT, M.TIMEOUT)
+]]):format(M.SET_SIZE, M.TIMEOUT, M.SET_SIZE, M.TIMEOUT)
 
--- Create the table unless it is already there. Returns true when it exists.
+-- True when the listing holds every set of M.SETS at SET_SIZE.
+function M.table_current(text)
+	local size = {}
+	for name, body in tostring(text or ""):gmatch("set%s+([%w_]+)%s*(%b{})") do
+		size[name] = tonumber(body:match("size%s+(%d+)"))
+	end
+	for _, s in ipairs(M.SETS) do
+		if size[s] ~= M.SET_SIZE then return false end
+	end
+	return true
+end
+
+-- Create the table unless it is already there, or rebuild it if its sets are
+-- not the ones RULESET makes: a table an older openUF left (an upgrade
+-- without a reboot) keeps its uncapped sets, and a set's size cannot change
+-- in place. `-t` leaves the elements out, so the check costs the same however
+-- full the sets are. The rebuild empties the sets, so it happens once per
+-- process: a table this process built that still reads as stale (an nft that
+-- prints sets differently) is kept. Returns true when the table exists.
+M._built = false
+
 function M.ensure()
-	if exec_ok(M._exec("nft list set " .. M.TABLE .. " dnsfirst >/dev/null 2>&1")) then
-		return true
+	local text = M._popen("nft -t list table " .. M.TABLE)
+	if text:find("table", 1, true) then
+		if M._built or M.table_current(text) then return true end
+		io.stderr:write("openuf: dnswatch: rebuilding " .. M.TABLE .. " with sets capped at "
+			.. M.SET_SIZE .. "\n")
 	end
 	local f = io.open(M.NFT_FILE, "w")
 	if not f then return false end
@@ -85,6 +118,7 @@ function M.ensure()
 	f:close()
 	local ok = exec_ok(M._exec("nft -f " .. M.NFT_FILE .. " >/dev/null 2>&1"))
 	os.remove(M.NFT_FILE)
+	M._built = M._built or ok
 	if not ok then
 		io.stderr:write("openuf: dnswatch: nft rejected the DHCP/DNS timing table "
 			.. "(kmod-nft-bridge missing?); connections will not be reported\n")
