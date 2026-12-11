@@ -120,12 +120,33 @@ Client.__index = Client
 -- daemon restart leaves it poking a NAT mapping nobody listens on any more
 -- (seen on the bench: the wake went to the old port and was dropped). Falls
 -- back to an ephemeral port when that one is taken.
+-- The server's address: an IPv4 literal as it is (LuaSocket's toip would
+-- send a reverse query for it), else a fresh lookup of the name, else the
+-- last address that name resolved to, with a complaint. U7LR 6.8.2 mcad
+-- resolves before every send ("resolve url for STUN") and falls back to
+-- its cache when that fails ("use cached dns record"); openUF has no TTL
+-- to honour, so a name costs one lookup per Binding Request.
+M._last = nil   -- {host = name, ip = the last address it resolved to}
+local function is_ipv4(s)
+	return type(s) == "string" and s:find("^%d+%.%d+%.%d+%.%d+$") ~= nil
+end
+local function resolve(host)
+	if is_ipv4(host) then return host end
+	local ok, ip = pcall(function() return get_socket().dns.toip(host) end)
+	if ok and is_ipv4(ip) then
+		M._last = {host = host, ip = ip}
+		return ip
+	end
+	local l = M._last
+	if l and l.host == host then return l.ip, "cannot resolve " .. host .. ", using " .. l.ip end
+	return nil
+end
+
 function M.new(url, local_port)
 	local host, port = M.parse_url(url)
 	if not host then return nil end
 	local socket = get_socket()
-	local ok_ip, ip = pcall(function() return socket.dns.toip(host) end)
-	ip = ok_ip and ip or nil
+	local ip = resolve(host)
 	if not ip then return nil end
 	local udp = socket.udp()
 	if not udp then return nil end
@@ -135,7 +156,7 @@ function M.new(url, local_port)
 		return nil
 	end
 	local _, lport = udp:getsockname()
-	return setmetatable({udp = udp, url = url, host_ip = ip, port = port,
+	return setmetatable({udp = udp, url = url, host = host, host_ip = ip, port = port,
 		lport = tonumber(lport), next_bind = 0}, Client)
 end
 
@@ -152,7 +173,15 @@ function M.binding_request(txid)
 	return u16(0x0001) .. u16(#change_request) .. M.MAGIC .. txid .. change_request
 end
 
+-- Every send resolves the host again, so a controller whose name moved
+-- gets the next request -- and its wakes are believed -- at the new address.
 function Client:bind(now)
+	local ip, warn = resolve(self.host)
+	if ip then self.host_ip = ip end
+	if warn ~= self.warned then
+		if warn then io.stderr:write("stun: " .. warn .. "\n") end
+		self.warned = warn
+	end
 	self.txid = M._random_bytes(12)
 	local ok = self.udp:sendto(M.binding_request(self.txid), self.host_ip, self.port)
 	self.next_bind = now + (ok and M.KEEPALIVE or M.RETRY)

@@ -1909,7 +1909,10 @@ the address `stun_url` resolves to is believed (a NAT in between keeps that addr
 the request must come back through the binding's own mapping), and wakes start at most one
 inform every 2 s; one that comes sooner waits out the gap. The binding is refreshed every 30 s
 (5 s after a send fails), as UniFi firmware does, and a new or changed mapped address also
-triggers an inform, so the controller learns it before it next needs it.
+triggers an inform, so the controller learns it before it next needs it. The name in
+`stun_url` is looked up again for every refresh, as UniFi firmware does; when a lookup fails
+the last address it resolved to is used and `stun: cannot resolve <host>, using <ip>` is
+logged once.
 
 ### OpenWrt upgrades through UniFi
 

@@ -138,6 +138,68 @@ return {
 		end
 	},
 	{
+		name = "stun: every Binding Request resolves the name again, a failed lookup uses the last address",
+		fn = function()
+			-- U7LR 6.8.2 mcad: "resolve url for STUN" before every send,
+			-- "use cached dns record" when that fails.
+			local mod, sent = mock_socket({})
+			local answer, lookups = "192.0.2.10", 0
+			mod.dns.toip = function()
+				lookups = lookups + 1
+				if answer == "throw" then error("resolver crashed") end
+				return answer
+			end
+			local orig_err = io.stderr
+			local log = {}
+			io.stderr = {write = function(_, m) log[#log + 1] = m end}
+			stun._socket, stun._last = mod, nil
+			local ok, err = pcall(function()
+				local c = stun.new("stun://unifi.example:3478/")
+				c:bind(100)
+				assert_eq(sent[1].ip, "192.0.2.10", "resolved")
+				answer = "192.0.2.11"
+				c:bind(130)
+				assert_eq(sent[2].ip, "192.0.2.11", "the name moved: the next request follows it")
+				assert_eq(c.host_ip, "192.0.2.11", "and its wakes are believed from there")
+				assert_eq(lookups, 3, "one lookup per request (and one to open)")
+				answer = nil
+				c:bind(160)
+				assert_eq(sent[3].ip, "192.0.2.11", "DNS down: the last good address")
+				answer = "throw"
+				c:bind(190)
+				answer = "not-an-address"
+				c:bind(220)
+				assert_eq(sent[5].ip, "192.0.2.11", "a raise or a non-address is a failed lookup too")
+				assert_eq(#log, 1, "the fallback is logged once")
+				assert_true(log[1]:find("unifi.example", 1, true) and log[1]:find("192.0.2.11", 1, true),
+					"naming the host and where it sent instead")
+				-- A new client for the same host (after a socket error) keeps the fallback...
+				answer = nil
+				assert_true(stun.new("stun://unifi.example:3478/") ~= nil, "same host: opens on the last address")
+				-- ...another host never inherits it.
+				assert_nil(stun.new("stun://other.example:3478/"), "a name that never resolved opens nothing")
+			end)
+			stun._socket, stun._last, io.stderr = nil, nil, orig_err
+			if not ok then error(err, 0) end
+		end
+	},
+	{
+		name = "stun: an IPv4 literal is used as it is, with no lookup",
+		fn = function()
+			-- LuaSocket's toip sends a reverse (PTR) query for a literal.
+			local mod, sent = mock_socket({})
+			local lookups = 0
+			mod.dns.toip = function() lookups = lookups + 1 return nil end
+			stun._socket = mod
+			local c = stun.new("stun://192.0.2.4:3478/")
+			c:bind(100)
+			c:bind(130)
+			stun._socket = nil
+			assert_eq(sent[2].ip, "192.0.2.4", "to the literal")
+			assert_eq(lookups, 0, "the resolver was never asked")
+		end
+	},
+	{
 		name = "stun: wakes start at most one inform per MIN_WAKE_GAP, a held one is not lost",
 		fn = function()
 			local wake = u16(0x8888) .. u16(0) .. string.rep("\0", 16)

@@ -3585,12 +3585,22 @@ firmware's cadence and its inform-on-a-changed-mapping from them.
   - Nothing checks the sender or the transaction id.
 - The inform carries `connect_request_ip` (`json_string`) and `connect_request_port`
   (`sprintf "%d"`, then `json_string`) while the stored port is non-zero.
+- Every send resolves the host again ("resolve url for STUN", through a DNS cache that honours
+  the TTL); a failed lookup falls back to the last record ("use cached dns record"), and only a
+  total failure switches the next try between IPv4 and IPv6 (U7LR 6.8.2 mcad). Nothing counts
+  unanswered requests.
 
 **openUF (`unifi/stun.lua`, `inform.lua` `_wait`).**
 - The same 3489-compatible request with CHANGE-REQUEST 0 (the fork adds the RFC 5389 magic
   cookie and a random transaction id, which a 3489 server reads as the first bytes of its
   16-byte id), on the firmware's timing: every 30 s, 5 s after a send that failed.
 - A connection request, or a new or changed MAPPED-ADDRESS, ends the idle wait at once.
+- Every Binding Request looks the name up again, so a controller whose name moved gets the
+  next request, and is believed, at its new address; a failed lookup (or one that answers no
+  IPv4 address) uses the last address that name resolved to and logs `stun: cannot resolve
+  <host>, using <ip>` once. An IPv4 literal is used as it is: LuaSocket's `toip` would send a
+  reverse query for it. openUF has no TTL to honour, so a name costs one lookup per request
+  (7 ms on the Archer C5), and it never tries IPv6: its socket is IPv4-only.
 - Runs only while adopted, unless `option stun '0'`. Where the firmware believes any sender,
   openUF believes a wake or a binding answer only from the address `stun_url` resolves to,
   checks the transaction id, and starts at most one wake inform per 2 s.
