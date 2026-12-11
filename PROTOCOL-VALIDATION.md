@@ -1391,8 +1391,11 @@ independently of `wireless.<n>` — in this capture `macacl.1`/`macacl.2` corres
 misfiles the filter onto the wrong WLAN.
 
 Like `bcfilt.<k>`, the `acl.<k>` index carries no meaning beyond grouping, so openUF sorts
-the list. Maps onto OpenWrt's `macfilter` (`disable`\|`allow`\|`deny`) + `maclist`, whose
-policy vocabulary lines up 1:1 with the controller's.
+the list. Maps onto OpenWrt's `macfilter` (`allow`\|`deny`) + `maclist`, whose
+policy vocabulary lines up 1:1 with the controller's. A block with `acl.policy` but no enabled
+entry is a filter with an empty list: firmware-confirmed for U7LR 6.8.2 (`ubntbox` sets the
+policy, then adds one MAC per entry, with no empty-list case), an empty allow list refuses
+everyone.
 
 ⚠️ **Two decoys excluded by the same diff.** `wireless.<n>.mac_acl.status` /
 `wireless.<n>.mac_acl.policy` sit at `enabled`/`deny` with the control **off** and did not
