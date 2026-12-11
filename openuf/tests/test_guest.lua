@@ -82,6 +82,64 @@ local GARDEN = table.concat({
 	"dnsmasq.walled_garden.1.site.1.restricted=ads.example.org",
 }, "\n") .. "\n"
 
+-- A guest WLAN with the portal OFF, as upstream's 10.6.106 lab pushed it
+-- (2026-12-04): guest_access portal_enabled=false, restricted DNS with two
+-- servers, allowed_subnet_1=198.51.100.7, allowed_subnet_2=www.example.net,
+-- the three default restricted subnets. Verbatim but for the two RFC 1918
+-- defaults, mapped to 192.0.2.0/24 and 203.0.113.0/24. GUESTIN's policy is
+-- ACCEPT and only the restrictions come; ARP is accepted as requests only.
+local PORTAL_OFF_LAB = table.concat({
+	"wireless.1.devname=ath2", "wireless.1.is_guest=true", "wireless.1.ssid=Lobby",
+	"wireless.2.devname=ath3", "wireless.2.is_guest=true", "wireless.2.ssid=Lobby",
+	"ebtables.status=enabled",
+	"ebtables.1.cmd=-t nat -A PREROUTING --in-interface ath0 -d BGA -j DROP",
+	"ebtables.9.cmd=-t nat -N GUESTIN -P ACCEPT",
+	"ebtables.10.cmd=-t nat -N GUESTOUT -P ACCEPT",
+	"ebtables.11.cmd=-t nat -A PREROUTING --in-interface ath2 -j GUESTIN",
+	"ebtables.12.cmd=-t nat -A POSTROUTING --out-interface ath2 -j GUESTOUT",
+	"ebtables.13.cmd=-t nat -A GUESTIN --in-interface ath2 --proto 0x888e -j ACCEPT",
+	"ebtables.14.cmd=-t nat -A PREROUTING --in-interface ath3 -j GUESTIN",
+	"ebtables.15.cmd=-t nat -A POSTROUTING --out-interface ath3 -j GUESTOUT",
+	"ebtables.16.cmd=-t nat -A GUESTIN --in-interface ath3 --proto 0x888e -j ACCEPT",
+	"ebtables.17.cmd=-t nat -A GUESTIN -p 0x800 --pkttype-type broadcast --ip-proto 17 --ip-sport 68 --ip-dport 67 -j ACCEPT",
+	"ebtables.18.cmd=-t nat -A GUESTIN -p arp --arp-opcode Request -j ACCEPT",
+	"ebtables.19.cmd=-t nat -N GUEST_DNS -P ACCEPT",
+	"ebtables.20.cmd=-t nat -A GUESTIN -p 0x800 --ip-proto 17 --ip-dport 53 -j GUEST_DNS",
+	"ebtables.21.cmd=-t nat -A GUESTIN -p 0x800 --ip-proto 6 --ip-dport 53 -j GUEST_DNS",
+	"ebtables.22.cmd=-t nat -A GUESTIN -p 0x86dd -j DROP",
+	"ebtables.23.cmd=-t nat -A GUESTIN --pkttype-type broadcast -j DROP",
+	"ebtables.24.cmd=-t nat -A GUESTOUT -p 0x800 --pkttype-type broadcast --ip-proto 17 --ip-sport 67 --ip-dport 68 -j ACCEPT",
+	"ebtables.25.cmd=-t nat -A GUESTOUT -p arp --arp-opcode Request -j ACCEPT",
+	"ebtables.26.cmd=-t nat -A GUESTOUT -p 0x86dd -j DROP",
+	"ebtables.27.cmd=-t nat -A GUESTOUT --pkttype-type broadcast -j DROP",
+	"ebtables.28.cmd=-t nat -N CAPTIVE_PORTAL -P RETURN",
+	"ebtables.29.cmd=-t nat -A GUESTIN -p 0x800 --ip-proto 6 --ip-dport 443 -j CAPTIVE_PORTAL",
+	"ebtables.30.cmd=-t nat -I GUESTIN -p 0x800 --ip-dst 198.51.100.7 -j ACCEPT",
+	"ebtables.31.cmd=-t nat -I GUESTOUT -p 0x800 --ip-src 198.51.100.7 -j ACCEPT",
+	"ebtables.32.cmd=-t nat -N ALLOWED_DOMAIN_IN -P RETURN",
+	"ebtables.33.cmd=-t nat -I GUESTIN -p 0x800 -j ALLOWED_DOMAIN_IN",
+	"ebtables.34.cmd=-t nat -N ALLOWED_DOMAIN_OUT -P RETURN",
+	"ebtables.35.cmd=-t nat -I GUESTOUT -p 0x800 -j ALLOWED_DOMAIN_OUT",
+	"ebtables.36.cmd=-t nat -A GUESTIN -p 0x800 --ip-dst 224.0.0.0/4 -j DROP",
+	"ebtables.37.cmd=-t nat -A GUESTOUT -p 0x800 --ip-dst 224.0.0.0/4 -j DROP",
+	"ebtables.38.cmd=-t nat -N RESTRICTED_DOMAIN_IN -P RETURN",
+	"ebtables.39.cmd=-t nat -A GUESTIN -p 0x800 -j RESTRICTED_DOMAIN_IN",
+	"ebtables.40.cmd=-t nat -A GUESTIN -p 0x800 --ip-dst 192.0.2.0/24 -j DROP",
+	"ebtables.41.cmd=-t nat -A GUESTIN -p 0x800 --ip-dst 203.0.113.0/24 -j DROP",
+	"ebtables.42.cmd=-t nat -A GUESTIN -p 0x800 --ip-dst 172.16.0.0/12 -j DROP",
+	"ebtables.43.cmd=-t nat -N ALLOW_DNS_SERVERS -P DROP",
+	"ebtables.44.cmd=-t nat -A ALLOW_DNS_SERVERS -p 0x800 --ip-dst 198.51.100.53 -j ACCEPT",
+	"ebtables.45.cmd=-t nat -A ALLOW_DNS_SERVERS -p 0x800 --ip-dst 198.51.100.54 -j ACCEPT",
+	"ebtables.46.cmd=-t nat -I GUESTIN -p 0x800 --ip-proto 17 --ip-dport 53 -j ALLOW_DNS_SERVERS",
+	"ebtables.47.cmd=-t nat -I GUESTIN -p 0x800 --ip-proto 6 --ip-dport 53 -j ALLOW_DNS_SERVERS",
+	"ebtables.48.cmd=-t broute -A BROUTING -i ath2 -p 802_1Q -j DROP",
+	"iptables.status=disabled",
+	"redirector.status=disabled",
+	"dnsmasq.status=disabled",
+	"dnsmasq.walled_garden.1.status=enabled",
+	"dnsmasq.walled_garden.1.site.1.allowed=www.example.net",
+}, "\n") .. "\n"
+
 local function bodies(spec, chain)
 	local out = {}
 	for _, r in ipairs(spec.chains[chain].rules) do out[#out + 1] = gg.rule_text(r) end
@@ -151,6 +209,42 @@ return {
 			assert_eq(spec.chains.ALLOW_DNS_SERVERS.policy, "drop", "only the listed DNS servers")
 			assert_eq(bodies(spec, "ALLOW_DNS_SERVERS")[1], "ether type ip ip daddr 192.0.2.53 accept", "the server")
 			assert_eq(spec.chains.CAPTIVE_PORTAL.policy, "return", "an empty RETURN chain")
+		end
+	},
+	{
+		name = "guest: upstream's portal-off lab capture replays rule by rule, policy ACCEPT, every shape known",
+		fn = function()
+			local p = guest.parse(PORTAL_OFF_LAB)
+			assert_eq(#p.unknown, 0, "every guest rule understood: " .. table.concat(p.unknown, " | "))
+			local spec = guest.spec_from(p)
+			assert_true(spec.enabled, "a guest WLAN without the portal still has rules")
+			assert_false(spec.portal, "but no portal")
+			assert_eq(spec.chains.GUESTIN.policy, "accept", "-P ACCEPT")
+			assert_eq(table.concat(bodies(spec, "GUESTIN"), "\n"), table.concat({
+				"ether type ip ip protocol tcp tcp dport 53 jump allow_dns_servers",
+				"ether type ip ip protocol udp udp dport 53 jump allow_dns_servers",
+				"ether type ip jump allowed_domain_in",
+				"ether type ip ip daddr 198.51.100.7 accept",
+				"ether type 0x888e accept",
+				"ether type 0x888e accept",
+				"ether type ip meta pkttype broadcast ip protocol udp udp sport 68 udp dport 67 accept",
+				"ether type arp arp operation request accept",
+				"ether type ip ip protocol udp udp dport 53 jump guest_dns",
+				"ether type ip ip protocol tcp tcp dport 53 jump guest_dns",
+				"ether type ip6 drop",
+				"meta pkttype broadcast drop",
+				"ether type ip ip protocol tcp tcp dport 443 jump captive_portal",
+				"ether type ip ip daddr 224.0.0.0/4 drop",
+				"ether type ip jump restricted_domain_in",
+				"ether type ip ip daddr 192.0.2.0/24 drop",
+				"ether type ip ip daddr 203.0.113.0/24 drop",
+				"ether type ip ip daddr 172.16.0.0/12 drop",
+			}, "\n"), "GUESTIN as pushed: the DNS allow-list first, nothing of openUF's ahead of it")
+			assert_eq(spec.chains.ALLOW_DNS_SERVERS.policy, "drop", "a server off the list is dropped")
+			assert_eq(table.concat(bodies(spec, "ALLOW_DNS_SERVERS"), ","),
+				"ether type ip ip daddr 198.51.100.53 accept,ether type ip ip daddr 198.51.100.54 accept", "the list")
+			assert_eq(spec.chains.GUEST_DNS.policy, "accept", "GUEST_DNS -P ACCEPT")
+			assert_eq(table.concat(spec.wg_allowed, ","), "www.example.net", "the garden's domain half")
 		end
 	},
 	{

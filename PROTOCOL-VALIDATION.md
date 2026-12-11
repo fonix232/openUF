@@ -1829,14 +1829,26 @@ The `ath<n>` names are the stock firmware's, and they do not map onto OpenWrt ne
 verbatim and not applied. `ebtables.add_vlan.status` is not read, and stays in the
 unhandled ledger.
 
-#### The guest chains (`GUESTIN` / `GUESTOUT`) — from the decompile, not yet captured
+#### The guest chains (`GUESTIN` / `GUESTOUT`) — from the decompile, captured upstream
 
 Source: UniFi Network 10.6.106, `com.ubnt.service.config.ubntconf.YcZSaTCMOYFEMGE`
 (the whole `# ebtables` block), `SrOQOGnuakVoL` / `rFCHnXVpfjjP` (`# ipset`),
 `DXjFpHAhtGlwvsEEcf` (set names), `ctfbDsCjrxgkv` and `com.ubnt.service.config.hyFnQ`
 (subnet sources), `VAZShipWTNxlo` (`wireless.<n>.is_guest`), all decompiled with CFR. No
-live capture of a guest push exists yet; `openuf/tests/fixtures/system_cfg_guest_synth.txt`
+capture of a guest push exists in this fork's lab; `openuf/tests/fixtures/system_cfg_guest_synth.txt`
 is synthesised from the generator and says so.
+
+**Captured upstream (10.6.106 lab, 2026-12-04, upstream 9711ad1).** Upstream captured a
+portal-off push (Restrict DNS with two servers, one allowed subnet, one allowed hostname,
+the three default restricted subnets), a portal-off push without them, and a portal-on
+push; the controller pushes GUESTIN/GUESTOUT for every guest WLAN, not only behind the
+portal, with GUESTIN `-P ACCEPT` and the restrictions alone when the portal is off. Stock
+firmware replays every pushed rule as is, gated only on `ebtables.status` (U7LR 6.8.2
+ubntbox, read upstream). The portal-off capture matches the generator above rule for
+rule, and `tests/test_guest.lua` replays it (the two RFC 1918 defaults mapped to
+documentation ranges) through `guest.parse` + `spec_from`: 0 unknown shapes, GUESTIN in
+the pushed order with `ALLOW_DNS_SERVERS` first, policy ACCEPT. Upstream's netns bridge
+dropped IPv6, a private subnet and DNS to an unlisted server while other traffic passed.
 
 - **The discriminator** is `wireless.<n>.is_guest=true|false`, written for every WLAN
   (`VAZShipWTNxlo`, next to `l2_isolation`, whose default follows it). The guest chains
@@ -1904,8 +1916,8 @@ another: before the table every target answered ping; with it, an unrestricted h
 answered, a restricted-subnet host did not, the pre-allowed host inside a restricted
 subnet did, IPv6 link-local ping did not, and of three UDP/53 probes only the one to the
 restricted-DNS server arrived; after teardown the restricted host answered again. Not
-validated: a live controller push (the key names, the order and the `is_guest` toggle
-are from bytecode), real radios/hostapd, and a board without `kmod-nft-bridge` (the
+validated: a live controller push in this fork's lab (upstream's capture, above, settles
+the key names and the order), real radios/hostapd, and a board without `kmod-nft-bridge` (the
 refusal path is unit-tested only).
 
 #### Guest portal (Hotspot): what the controller pushes and expects
