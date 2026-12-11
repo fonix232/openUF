@@ -161,6 +161,17 @@ function M.parse(sys_raw)
 	}
 end
 
+-- resolv.host.1.name as the firmware keeps it (U6-LR 6.7.54
+-- unifi_util_funcs.sh sanitize_cfg, run on every config before ubntbox reads
+-- it): `echo ${HOST}` collapses whitespace runs and trims the ends, sed then
+-- drops every byte outside [a-zA-Z0-9_. -], and nothing left becomes "UBNT".
+function M.clean_host_name(v)
+	local words = {}
+	for w in v:gmatch("[^ \t\n]+") do words[#words + 1] = w end   -- the shell's IFS
+	local name = table.concat(words, " "):gsub("[^a-zA-Z0-9_%. %-]", "")
+	return name ~= "" and name or "UBNT"
+end
+
 -- The management settings every push carries, whatever the L2 model says: the
 -- IP Settings (static address or DHCP), DNS in the controller's order, the
 -- controller's name for the device, the site key and whether the push is a
@@ -187,10 +198,9 @@ function M.parse_settings(sys_raw)
 				-- DHCP and flushed the working static address.
 				r.dhcp = wire.bool(v) == true
 			elseif k == "resolv.host.1.name" then
-				-- The controller's own name for this device ("U6IW" until it is
-				-- renamed): the only AP-name string on the wire, reused as the
-				-- WPS Device Name when advertise_ap_name is on.
-				if v ~= "" then r.device_name = v end
+				-- The controller's name for this device ("U6IW" until it is
+				-- renamed), beaconed when advertise_ap_name is on.
+				r.device_name = M.clean_host_name(v)
 			end
 		end
 	end
