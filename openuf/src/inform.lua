@@ -1199,6 +1199,9 @@ function M._tick(st, cfg, ufhw, ctx)
 	pcall(M._rrbguard_tick)
 	pcall(M._block_resync, st)
 	pcall(M._usteer_filter_resync)
+	-- The blocker's rules for the VAPs of a radio netifd finished bringing
+	-- up after the ruleset was built (a push's `wifi reload`, boot).
+	if ufuci and ufuci.blocker_resync then pcall(ufuci.blocker_resync) end
 	-- Lock to Access Point exemptions (openwrt/lockap.lua).
 	pcall(M._lockap.resync, st and st.lock2ap, M._usteer)
 	if uci_pass then pcall(ufuci.end_pass) end

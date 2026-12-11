@@ -3622,6 +3622,8 @@ return {
 			inform.build_packet = function() return "pkt" end
 			inform._spectrum_cache, inform._quickscan_pending = {}, nil
 			local popens = {}
+			-- The blocker's resync runs every heartbeat, inside the lookup pass.
+			local in_pass, resync_in_pass = false, nil
 			inform._ucihelper = {
 				get_radio_table = function()
 					return { { name = "radio0", radio = "ng", ht = "HT20" },
@@ -3629,6 +3631,9 @@ return {
 				end,
 				get_ifname_for_radio = function(r) return r == "radio0" and "wlan0" or "wlan1" end,
 				_popen = function(cmd) popens[#popens + 1] = cmd; return "scan-ok\n" end,
+				begin_pass = function() in_pass = true end,
+				end_pass = function() in_pass = false end,
+				blocker_resync = function() resync_in_pass = in_pass end,
 			}
 			inform._sysinfo.radio_stats = function()
 				return { { freq = 2437, noise = -95, channel_time = 100, channel_time_busy = 10 } }
@@ -3652,6 +3657,7 @@ return {
 				answers[1] = '{"_type":"cmd","cmd":"quick-scan","scan-band":0,"scan-bw":20}'
 				assert_eq(inform._tick(st, nil, nil, ctx), 0, "the command is answered at once")
 				assert_eq(sent[1].scanning, false, "the inform that fetched the command: not yet")
+				assert_eq(resync_in_pass, true, "the blocker resync ran, inside the pass")
 
 				-- A failed POST: the controller never saw the flag, so no sweep.
 				post_ok = false

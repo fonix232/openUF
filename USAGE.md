@@ -879,7 +879,7 @@ Settings carried through from the controller:
 | Auto/Custom DTIM Period | `dtim_period` |
 | Multicast Enhancement | `multicast_to_unicast` |
 | Minimum Data Rate | per-**radio** `basic_rate` / `supported_rates` / `legacy_rates` / `beacon_rate` |
-| Multicast and Broadcast Blocker | nftables rules, not a hostapd option. `openuf_bcfilt`/`openuf_bcfilt_macs` on the section are the persisted record: the ruleset dies with a reboot, so openUF rebuilds it from those two options on every start |
+| Multicast and Broadcast Blocker | nftables rules, not a hostapd option. `openuf_bcfilt`/`openuf_bcfilt_macs` on the section are the persisted record: the ruleset dies with a reboot, so openUF rebuilds it from those two options on every start, and again once netifd has a radio up |
 | Multicast Suppressor (Conservative / Aggressive) | nftables, in the blocker's `bridge openuf_bcfilt` table. **Aggressive** arrives as the blocker (`bcfilt.*`, its allowlist filled by the controller with the site's device MACs) plus `bcfilt.bypass_types=ARP\|NSNA\|DHCPV4\|DHCPV6`: openUF accepts those (ARP, IPv6 neighbour solicitation/advertisement, UDP 67/68, UDP 546/547) ahead of the drop. **Conservative** arrives as `wireless.<n>.multicast.suppressor=enabled` alone: openUF reads it as storm control and drops group-addressed frames to the VAP beyond 200 per second (burst 400), after the exemptions (so DHCP, ARP and ND are never rate-limited) and before the allowlist drop. ⚠️ That threshold is openUF's choice: the controller sends none. Every rule names the VAP: frames between wired ports, UniFi's AP-to-AP group `239.254.127.63` UDP 48000 among them, are never touched. Recorded as `openuf_mcast_suppressor`/`openuf_bcfilt_bypass` for the startup rebuild. Needs `wifi_caps2` `0x400000`, always claimed, and `kmod-nft-bridge` |
 | MAC-based VLANs (a client's Virtual Network Override, "VLAN Magic") | `aaa.<n>.accept_mac.<m>.mac`/`.vlanid` → `/etc/openuf/macvlan-<section>-<hash>.list` (`<mac> <vid>` per line; the hash of the list is in the name, so a list-only change changes the section and `wifi reload` re-reads it), named by `list hostapd_bss_options 'accept_mac_file=…'`, plus `dynamic_vlan=1` and one `wifi-vlan` per VLAN (`openuf_<vap>_vlan<vid>`, as for Private Pre-Shared Keys; VLAN 1 is the untagged network). hostapd accepts a listed client onto its VLAN and everyone else as before. Left out: a MAC the WLAN's deny filter or Lock to Access Point refuses, a MAC not on an allow filter, the WLAN's own VLAN, every entry on a WLAN with RADIUS MAC authentication (an accept-list hit would skip RADIUS), and open/OWE WLANs (OpenWrt sets up hostapd's VLAN bridging only for PSK, SAE and Enterprise). The list is on flash because hostapd reads it at boot, before openUF runs; it is written only when it changes, and a list no WLAN names any more is removed once `wifi reload` has succeeded. Needs `fw_caps` `0x80000000`, claimed where hostapd has VLAN support (the PPSK probe) |
 | WLAN Schedule | `openuf_schedule` on the section (the schedule, encoded) and `disabled=1` + `openuf_sched_off=1` while the schedule has the WLAN off. Checked once a minute on the device's local time (the controller's timezone, `system_timezone`); a change is one `wifi reload`, which on 25.12 should add or remove just that BSS (read in the 25.12 `hostapd.uc`, not observed). A WLAN the controller disabled is never brought up by its schedule. See below |
@@ -1443,6 +1443,13 @@ broadcasts to port 67 pass under Aggressive and to other ports are dropped, and 
 2000-frame burst under Conservative delivers about 400. The ARP, IPv6 neighbour discovery
 and DHCPv6 accepts are read in nft's documentation and load without error, but were not
 observed passing traffic (no ARP, ND or DHCPv6 sender in the container).
+
+Both rule sets name each VAP's netdev, and netifd reports that name only once it has
+finished setting up the radio, a few seconds after a push's `wifi reload` or at boot. A
+radio's VAPs therefore get their rules on the first heartbeat after `ubus call
+network.wireless status` shows it `up` and not `pending` (logged as `bcfilter: radios up
+(...) -- rebuilding`), and pass group traffic unfiltered until then. Rules missing for one
+radio's VAPs mean netifd has not finished it: check that status.
 
 ### WLAN Schedule
 
