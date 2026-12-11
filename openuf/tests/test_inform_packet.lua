@@ -2584,6 +2584,51 @@ return {
 		end
 	},
 	{
+		name = "inform packet: macacl lock2ap entries are denied whatever the WLAN's policy",
+		fn = function()
+			-- The firmware keeps lock2ap entries on a separate deny list (U7LR
+			-- 6.8.2 addmac_lock2ap), so they are refused in allow mode too.
+			local function run(policy, entries)
+				local lines = {
+					"aaa.1.ssid=openuf-test", "aaa.1.wpa=2",
+					"wireless.1.ssid=openuf-test", "wireless.1.parent=radio0",
+					"wireless.1.devname=ath0",
+					"macacl.status=enabled",
+					"macacl.1.devname=ath0", "macacl.1.status=enabled",
+					"macacl.1.acl.status=enabled", "macacl.1.acl.policy=" .. policy,
+				}
+				for k, en in ipairs(entries) do
+					lines[#lines + 1] = ("macacl.1.acl.%d.mac=%s"):format(k, en[1])
+					lines[#lines + 1] = ("macacl.1.acl.%d.status=enabled"):format(k)
+					lines[#lines + 1] = ("macacl.1.acl.%d.type=%s"):format(k, en[2])
+				end
+				local _, vt = inform._parse_wifi_system_cfg(table.concat(lines, "\n") .. "\n")
+				return vt[1].mac_filter_policy, table.concat(vt[1].mac_filter_list, " "),
+					table.concat(vt[1].mac_filter_lock2ap, " ")
+			end
+			local A, B, C = "00:00:5e:00:53:01", "00:00:5e:00:53:02", "00:00:5e:00:53:03"
+			-- No filter of its own: the controller's own form.
+			local p, l = run("deny", {{A, "lock2ap"}})
+			assert_eq(p, "deny", "lock-only block stays deny")
+			assert_eq(l, A, "the locked client is denied")
+			p, l = run("deny", {{B, "user"}, {A, "lock2ap"}})
+			assert_eq(l, A .. " " .. B, "deny list = user + locked")
+			-- The same MAC as user and lock2ap appears once.
+			_, l = run("deny", {{A, "user"}, {A:upper(), "lock2ap"}})
+			assert_eq(l, A, "no duplicate across types or case")
+			-- Allow: a locked MAC leaves the accept list, a lock2ap entry never
+			-- joins it, and both are still locks for the sibling exchange.
+			local locks
+			p, l, locks = run("allow", {{A, "user"}, {B, "user"}, {B:upper(), "lock2ap"}, {C, "lock2ap"}})
+			assert_eq(p, "allow", "policy kept")
+			assert_eq(l, A, "allow list = user minus locked, never plus")
+			assert_eq(locks, B .. " " .. C, "locks kept apart, lowercase")
+			-- An unknown type counts as user, as before.
+			_, l = run("allow", {{A, "other"}})
+			assert_eq(l, A, "unknown type is a user entry")
+		end
+	},
+	{
 		name = "inform packet: lockap.resync exempts the clients locked here, once a minute and on change",
 		fn = function()
 			local sib = require("openwrt.siblings")

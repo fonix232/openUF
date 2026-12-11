@@ -1452,8 +1452,8 @@ control. Do not re-investigate these.
 
 #### Lock to Access Point (`lock2ap`)
 
-Decompiled from 10.6.106 (`internal-dependencies.jar`, CFR 0.152), 2026-10-10. **Not yet
-seen on the wire.** The client doc carries `fixed_ap_enabled` + `fixed_ap_mac` (class
+Decompiled from 10.6.106 (`internal-dependencies.jar`, CFR 0.152), 2026-10-10. Seen on the
+wire in upstream's lab (below). The client doc carries `fixed_ap_enabled` + `fixed_ap_mac` (class
 `com.ubnt.data.tQQf`), with no per-band variant anywhere in the jar.
 
 - **Who gets what.** Bean `fixedApConfigService` (`com.ubnt.service.al.ctfbDsCjrxgkv`)
@@ -1492,8 +1492,22 @@ seen on the wire.** The client doc carries `fixed_ap_enabled` + `fixed_ap_mac` (
   Otherwise the UI is told `NOT_ALL_DEVICES_SUPPORT_FEATURE` (minimum UAP firmware 5.76.0).
   The `macacl` writer itself checks no bit.
 
-openUF claims the bit unconditionally, since the parser already takes every enabled
-`acl.<k>` entry whatever its `type`, and hostapd enforces the result. A unit test replays a
+Upstream's lab (10.6.106, two openUF APs, a mock station locked to the second): the first
+AP received all three shapes (deny + one `lock2ap` with no WLAN filter; one `user` entry
+under a deny filter that already named it; the MAC gone from an allow filter) and wrote
+`macfilter`/`maclist` to match, 0 `handle_response` failures. The controller's
+locked-client query takes only `is_wired=false` clients and is cached per site for 24 h (a
+controller restart clears it).
+
+The firmware keeps `lock2ap` entries on a separate deny list that applies under either
+policy (U7LR 6.8.2 ubntbox `addmac_lock2ap` / `maccmd_lock2ap`, read upstream). hostapd has
+one list per BSS, so `unifi/wlan.lua` folds them in the same way: added to a deny list (no
+duplicate with a user entry, case-blind) and removed from an allow list. The controller
+never sends a `lock2ap` entry under an allow filter (above), so this only matters if it
+starts to.
+
+openUF claims the bit unconditionally, since the parser takes every enabled `acl.<k>`
+entry, and hostapd enforces the result. A unit test replays a
 lock2ap-only block through `_parse_wifi_system_cfg` + `apply_config` to `macfilter=deny`
 with the client in `maclist`, and its absence back to no filter. Hardware tier not yet run.
 

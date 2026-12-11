@@ -1625,7 +1625,10 @@ not an openUF fault.
 ### Lock to Access Point
 
 The controller enforces a client's lock with the MAC filter of every **other** AP (table
-above). The AP the client is locked to receives nothing. Its usteer would still send the
+above). openUF denies a `lock2ap` entry whatever the WLAN's filter policy, as the firmware
+keeps such entries on a separate deny list (U7LR 6.8.2 `addmac_lock2ap`): it joins a deny
+list once (case-blind, beside a user entry for the same MAC) and leaves an allow list. The AP
+the client is locked to receives nothing. Its usteer would still send the
 client BSS Transition requests toward APs that refuse it, and kick it, and Roaming Assistant
 would do the same, so the client would bounce. So each openUF AP keeps the push's lock
 entries in `state.json` (`lock2ap`) and announces them to the other openUF APs
