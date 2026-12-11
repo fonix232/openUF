@@ -1476,9 +1476,9 @@ return {
 				"aaa.1.radius.dad.client.1.cidr=192.0.2.10/32",
 				"aaa.1.radius.dad.client.1.secret=s3cr3t-1",
 				"aaa.1.radius.acct.2.ip=192.0.2.11", "aaa.1.radius.acct.2.port=1813",
-				"aaa.1.radius.acct.2.secret=s3cr3t-1",
+				"aaa.1.radius.acct.2.secret=s3cr3t-2",
 				"aaa.1.radius.dad.client.2.cidr=192.0.2.11/32",
-				"aaa.1.radius.dad.client.2.secret=s3cr3t-1",
+				"aaa.1.radius.dad.client.2.secret=s3cr3t-2",
 				"aaa.1.nas_identifier=ap-corp",
 				"wireless.1.devname=ath0", "wireless.1.ssid=corp", "wireless.1.parent=radio0",
 			}, "\n") .. "\n"
@@ -1492,6 +1492,8 @@ return {
 				assert_eq(d.port, 3801, "the WLAN's internal port")
 				assert_eq(#d.clients, 2, "every dispatcher client")
 				assert_eq(d.clients[2].cidr, "192.0.2.11/32", "second accounting server")
+				assert_eq(d.clients[2].secret, "s3cr3t-2", "with its own secret")
+				assert_eq(d.listen, 3799, "aaa.radius.dad.port")
 				local ucihelper, db = new_apply_env()
 				ucihelper._bcfilter = {reconcile = function() end}
 				ucihelper._shaper   = {reconcile = function() end}
@@ -1508,7 +1510,11 @@ return {
 				assert_eq(plan[1].port, 3801, "plan port")
 				assert_eq(plan[1].nas_id, "ap-corp", "plan NAS-Identifier")
 				assert_eq(plan[1].ssid, "corp", "plan SSID")
-				assert_eq(table.concat(plan[1].clients, ","), "192.0.2.10/32,192.0.2.11/32", "plan clients")
+				assert_eq(plan[1].clients[1].cidr .. "," .. plan[1].clients[2].cidr,
+					"192.0.2.10/32,192.0.2.11/32", "plan clients")
+				assert_eq(plan[1].clients[2].secret, "s3cr3t-2", "each with its own secret")
+				assert_eq(plan[1].secret, "s3cr3t-1", "hostapd's secret")
+				assert_eq(das.listen_port(plan), 3799, "the dispatcher's port")
 			end)
 			das.FILE = orig
 			os.remove(file)

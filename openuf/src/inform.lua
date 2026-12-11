@@ -2028,7 +2028,9 @@ M.PROVISION_OPTIONS = {"use_only_unifi_wlan", "own_config", "bridge_backend", "b
 --        0x20)
 --      - Private Pre-Shared Keys (wifi_caps 0x100000 claimed: a wifi-station
 --        per key, a wifi-vlan per key VLAN, dynamic_vlan=1)
-M.PROVISION_GENERATION = 3
+--   4: the DAS dispatcher's plan carries each client's secret and the
+--      pushed port (aaa.radius.dad.port); one written before is not used
+M.PROVISION_GENERATION = 4
 -- A value as a stable string: tables with their keys sorted, recursively.
 local function stable(v)
 	if type(v) ~= "table" then return tostring(v) end

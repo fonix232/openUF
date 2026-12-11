@@ -37,6 +37,16 @@ function M.hmac_sha256(key, msg)
 	return ossl.hmac.hmac("sha256", msg, key, true)
 end
 
+-- MD5 and HMAC-MD5 as 16 raw bytes, for RADIUS authenticators
+-- (openwrt/das.lua).
+function M.md5(data)
+	return ossl.digest.digest("md5", data, true)
+end
+
+function M.hmac_md5(key, data)
+	return ossl.hmac.hmac("md5", data, key, true)
+end
+
 -- SHA-256 of s as 64 hex chars.
 function M.sha256_hex(s)
 	return ossl.digest.digest("sha256", s)

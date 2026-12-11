@@ -219,7 +219,8 @@
 ---@class DasIntent        parse_radius(): the WLAN's Dynamic Authorization Server
 ---@field port integer      1024-65535
 ---@field secret string
----@field clients {cidr: string}[]  at least one: radius.dad.client.<i>.cidr, else radius.das.client/32
+---@field clients {cidr: string, secret: string}[]  at least one: radius.dad.client.<i>.{cidr,secret}, else radius.das.client/32 with das.secret
+---@field listen integer?   aaa.radius.dad.port, the dispatcher's port; nil: 3799
 
 ---@class PpskKey          one private pre-shared key (aaa.<n>.wpa.psk_file.<k>.* or sae.psk.<k>.*)
 ---@field key string        8-63 printable characters, or 64 hex digits

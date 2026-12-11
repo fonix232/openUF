@@ -150,7 +150,12 @@ function M.parse(sys_raw, caps)
 	local aaa, wireless, radio, stamgr, macacl = {}, {}, {}, {}, {}
 	local global_countrycode = nil
 	local qos_vap = {}
+	-- aaa.radius.dad.port: the device-wide port of the DAS dispatcher
+	-- (openwrt/das.lua), 3799 on 10.6.106.
+	local dad_port
 	for line in (sys_raw .. "\n"):gmatch("([^\n]*)\n") do
+		local dp = tonumber(line:match("^aaa%.radius%.dad%.port=(%d+)$"))
+		if dp and dp >= 1 and dp <= 65535 then dad_port = dp end
 		-- qos.vap.<m>: "WiFi Speed Limit". Needs its own pattern rather than
 		-- the generic <section>.<idx>.<key> one below, since the index sits a
 		-- level down (qos.vap.1.*, alongside qos.if.<n>.* and qos.ebt.<n>.*).
@@ -494,6 +499,7 @@ function M.parse(sys_raw, caps)
 		-- generator emits them whenever the WLAN has a RADIUS profile.
 		local is_enterprise = akm:find("EAP", 1, true) ~= nil
 		local radius = M.parse_radius(a)
+		if radius and radius.das then radius.das.listen = dad_port end
 		local skip_why
 		-- OSEN (Hotspot 2.0's OSU Server-only authenticated layer-2
 		-- Encryption Network, mgmt "OSEN"): sent only to a device claiming
@@ -1291,13 +1297,18 @@ function M.parse_radius(a)
 			if i then idxs[#idxs + 1] = tonumber(i) end
 		end
 		table.sort(idxs)
+		-- Each dispatcher client carries its own secret (its accounting
+		-- server's); the dispatcher verifies a request with it and re-signs
+		-- it with das.secret towards hostapd.
 		for _, i in ipairs(idxs) do
 			local c = a["radius.dad.client." .. i .. ".cidr"]
-			if c and c:match("^[%x%.:]+/%d+$") then clients[#clients + 1] = {cidr = c} end
+			local s = a["radius.dad.client." .. i .. ".secret"]
+			if not (s and s:match("^[ -~]+$")) then s = das_secret end
+			if c and c:match("^[%x%.:]+/%d+$") then clients[#clients + 1] = {cidr = c, secret = s} end
 		end
 		local peer = a["radius.das.client"]
 		if #clients == 0 and peer and peer:match("^[%x%.:]+$") then
-			clients[1] = {cidr = peer .. "/32"}
+			clients[1] = {cidr = peer .. "/32", secret = das_secret}
 		end
 		if #clients > 0 then
 			das = {port = das_port, secret = das_secret, clients = clients}

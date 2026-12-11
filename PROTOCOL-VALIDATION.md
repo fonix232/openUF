@@ -1029,19 +1029,35 @@ aaa.<n>.radius.das.client=<acct server 1 ip>  .das.secret=<its secret>   the lis
 aaa.<n>.radius.dad.client.<k>.cidr=<acct server k ip>/32  .secret        dispatcher clients
 ```
 
+What UniFi firmware does with it (U7LR 6.8.2 ubntbox + mcad's radius-da-dispatcher, read
+upstream in 437f31f): hostapd gets `radius_das_client=127.0.0.1` with the first dad client's
+secret (else `das.secret`); the dispatcher listens on `aaa.radius.dad.port`, drops a request
+without a NAS-Identifier or from outside IPv4, walks the WLANs whose NAS-Identifier matches (a
+prefix match; the pushed one, else `$bssid`, 12 lower-case hex digits), and in each the clients
+whose CIDR holds the sender, until one's secret verifies the Request Authenticator and any
+Message-Authenticator. It re-signs the request towards hostapd, waits 5 s, and re-signs the
+answer back to the sender.
+
 openUF claims `fw_caps` `0x100000` and does it the same way (`openwrt/das.lua`): hostapd runs the
-WLAN's listener (UCI `dae_port` = the controller's `3800+n`, `dae_secret`, and `dae_client` =
-**127.0.0.1**, so only the dispatcher reaches it), and the `announce` process binds UDP 3799,
-takes a Disconnect-/CoA-Request from a listed client, relays it unchanged from 127.0.0.1 and
-returns hostapd's answer. The authenticators are keyed on the shared secret, so hostapd still
-checks it end to end. Which WLAN gets a request is **openUF's rule**, not a UniFi AP's (that is
-firmware this project does not read): a NAS-Identifier naming a WLAN's `nas_identifier`, else a
-Called-Station-Id `<BSSID>:<SSID>` naming its SSID, else every WLAN the source may address, with
-the first ACK returned. OpenWrt 25.12 writes `radius_das_*` for EAP BSSes only (`ap.uc`), so the
-plan holds Enterprise WLANs only. Limits: hostapd checks against the WLAN's `das.secret` (the
-first accounting server's), so a second accounting server with another secret fails there, as
-it would against the controller's own pairing; a pre-existing NAS-IP-Address mismatch check in
-hostapd still applies. Tested over real UDP sockets in the CI container (a request to 3799
+WLAN's listener (UCI `dae_port` = the controller's `3800+n`, `dae_secret` = `das.secret`, and
+`dae_client` = **127.0.0.1**, so only the dispatcher reaches it), and the `announce` process
+binds `aaa.radius.dad.port` (3799 when absent), takes a Disconnect-/CoA-Request from a listed
+client whose own `dad.client.<k>.secret` verifies it, re-signs it with `das.secret` towards
+127.0.0.1 and re-signs hostapd's answer with the client's secret (RFC 5176 3.5, RFC 3579 3.2;
+hostapd `radius_msg_verify_das_req` / `radius_msg_finish_das_resp`). Each accounting server can
+therefore use its own secret. Which WLAN gets a request is wider than the firmware's rule: a
+NAS-Identifier naming a WLAN's `nas_identifier` exactly, else a Called-Station-Id
+`<BSSID>:<SSID>` naming its SSID, else every WLAN the source may address, with the first ACK
+returned; a request without a NAS-Identifier is relayed, not dropped. The hostapd answer is
+awaited 2 s, not 5 (it answers locally; the wait blocks the announce loop). OpenWrt 25.12 writes
+`radius_das_*` for EAP BSSes only (`ap.uc`), so the plan holds Enterprise WLANs only. The plan
+(`/etc/openuf/das.json`) holds the secrets and is written mode 600; one written before the
+per-client secrets is not used, and provisioning generation 4 has the controller push again
+after the upgrade. A pre-existing NAS-IP-Address mismatch check in hostapd still applies.
+Upstream's lab (10.6.106, two accounting servers on two radios; radclient → its dispatcher →
+FreeRADIUS as the CoA server in an OpenWrt 25.12 container) ACKed Disconnect and CoA with
+different secrets on each side, with and without Message-Authenticator. The fork's re-signing
+is checked byte for byte against `openssl dgst` in `tests/test_das.lua`. Tested over real UDP sockets in the CI container (a request to 3799
 relayed from 127.0.0.1 to a stand-in listener, its ACK returned with the request's id); **not run
 against a real hostapd or RADIUS server**.
 

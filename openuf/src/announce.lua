@@ -585,12 +585,15 @@ function M.das_tick(ds, cfg, socket, open)
 	ds.loaded, ds.text = true, text
 	ds.das = ds.das or require("openwrt.das")
 	local plan = ds.das.load(text)
-	if #plan > 0 and not ds.sock then
-		ds.sock = (open or open_bound)(socket, ds.das.PORT, "RADIUS DAS")
-	elseif #plan == 0 and ds.sock then
+	local port = #plan > 0 and ds.das.listen_port(plan) or nil
+	if ds.sock and port ~= ds.port then
 		ds.sock:close()
 		ds.sock = nil
 	end
+	if port and not ds.sock then
+		ds.sock = (open or open_bound)(socket, port, "RADIUS DAS")
+	end
+	ds.port = ds.sock and port or nil
 	cfg.das_plan = plan
 end
 

@@ -775,27 +775,31 @@ return {
 		end
 	},
 	{
-		name = "announce: das_tick binds UDP 3799 while a plan exists, closes it when the plan empties",
+		name = "announce: das_tick binds aaa.radius.dad.port while a plan exists, closes it when the plan empties",
 		fn = function()
 			local orig = announce._read_file
 			local text = nil
 			announce._read_file = function() return text end
-			local opened, closed = 0, 0
+			local opened, closed, ports = 0, 0, {}
 			local function open(_, port, what)
 				opened = opened + 1
-				assert_eq(port, 3799, "the DAS port")
+				ports[#ports + 1] = port
 				assert_contains(what, "DAS", "named")
 				return {close = function() closed = closed + 1 end}
 			end
 			local ds, cfg = {}, {das_file = "/x/das.json"}
 			announce.das_tick(ds, cfg, nil, open)
 			local none = opened
-			text = '[{"port": 3799, "clients": [{"ip": "192.0.2.1", "secret": "s"}]}]'
+			text = '[{"port": 3801, "secret": "h", "clients": [{"cidr": "192.0.2.1/32", "secret": "s"}]}]'
 			announce.das_tick(ds, cfg, nil, open)
 			local after_plan = opened
 			announce.das_tick(ds, cfg, nil, open)
 			local same = opened
 			local plan_len = #cfg.das_plan
+			-- The controller moves the dispatcher: rebound on the new port.
+			text = '[{"port": 3801, "secret": "h", "listen": 13799, '
+				.. '"clients": [{"cidr": "192.0.2.1/32", "secret": "s"}]}]'
+			announce.das_tick(ds, cfg, nil, open)
 			text = "[]"
 			announce.das_tick(ds, cfg, nil, open)
 			announce._read_file = orig
@@ -803,7 +807,8 @@ return {
 			assert_eq(after_plan, 1, "a plan: bound")
 			assert_eq(same, 1, "unchanged: not bound again")
 			assert_eq(plan_len, 1, "the plan the handler answers from")
-			assert_eq(closed, 1, "the plan emptied: closed")
+			assert_eq(table.concat(ports, ","), "3799,13799", "3799 by default, then the pushed port")
+			assert_eq(closed, 2, "the old port closed, then the plan emptied: closed")
 			assert_nil(ds.sock, "and forgotten")
 			assert_eq(#cfg.das_plan, 0, "an empty plan")
 		end
