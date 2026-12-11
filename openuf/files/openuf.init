@@ -180,7 +180,7 @@ stop_service() {
 	# withdrawn by the daemon as their hosts move; a stopped daemon cannot, and
 	# a stale one swallows its host's frames should it turn up on the
 	# management network.
-	(cd "$OPENUF_DIR" 2>/dev/null && lua -e 'dofile("switchvlan.lua").host_fdb_clear()') \
+	(cd "$OPENUF_DIR" 2>/dev/null && lua -e 'require("openwrt.switchvlan").host_fdb_clear()') \
 		>/dev/null 2>&1
 	return 0
 }

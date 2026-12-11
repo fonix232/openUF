@@ -723,13 +723,13 @@ return {
 			with_capture(function(cmds)
 				switchvlan._uci = u.mock
 				local st = {}
-				switchvlan.apply(dsa_push(3, 10), DSA_CFG, st, {}, nil, "wan")
+				switchvlan.apply(dsa_push(3, 10), DSA_CFG, st, "wan")
 				assert_eq(u.db.network["openuf_brdev10"].vlan_filtering, "1",
 					"the bridge the socket joined filters VLANs")
 				assert_eq(u.db.network["brlan"].vlan_filtering, nil,
 					"br-lan is never touched")
 				local n = #cmds
-				assert_false(switchvlan.apply(dsa_push(3, 10), DSA_CFG, st, {}, nil, "wan"),
+				assert_false(switchvlan.apply(dsa_push(3, 10), DSA_CFG, st, "wan"),
 					"a steady push does not re-dirty it")
 				assert_eq(#cmds, n, "and issues no reload")
 			end)
@@ -744,7 +744,7 @@ return {
 			with_capture(function()
 				switchvlan._uci = u.mock
 				local st = {}
-				switchvlan.apply(dsa_push(3, 20), DSA_CFG, st, {}, nil, "wan")
+				switchvlan.apply(dsa_push(3, 20), DSA_CFG, st, "wan")
 				assert_eq(u.db.network["openuf_brdev10"].vlan_filtering, nil,
 					"VLAN 10's bridge holds only its uplink")
 			end)
@@ -757,9 +757,9 @@ return {
 			with_capture(function()
 				switchvlan._uci = u.mock
 				local st = {}
-				switchvlan.apply(dsa_push(3, 10), DSA_CFG, st, {}, nil, "wan")
+				switchvlan.apply(dsa_push(3, 10), DSA_CFG, st, "wan")
 				switchvlan.apply({enabled = true, vlans = {}, ports = {}},
-					DSA_CFG, st, {}, nil, "wan")
+					DSA_CFG, st, "wan")
 				assert_eq(u.db.network["openuf_brdev10"].vlan_filtering, nil,
 					"back to VLAN-unaware")
 				assert_eq(joined(u, "openuf_brdev10"), "wan.10",
@@ -774,7 +774,7 @@ return {
 			with_capture(function()
 				switchvlan._uci = u.mock
 				local st = {}
-				switchvlan.apply(dsa_push(3, 10), DSA_CFG, st, {}, nil, "wan")
+				switchvlan.apply(dsa_push(3, 10), DSA_CFG, st, "wan")
 				switchvlan.restore(st, DSA_CFG)
 				assert_eq(u.db.network["openuf_brdev10"].vlan_filtering, nil,
 					"no VLAN filtering left behind")

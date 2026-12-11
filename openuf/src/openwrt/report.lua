@@ -128,6 +128,50 @@ function M.fw_caps(ctx, cfg, hs20)
 	return M.signed32(caps)
 end
 
+-- The MACs that need a host entry on the uplink bridge (switchvlan's
+-- reconcile_host_fdb explains the flood it stops): every host the AP can see
+-- right now behind a VLAN-aware bridge other than the uplink's -- the live
+-- stations of its VAPs ({[mac] = ifname}), and what the nft tap saw on a moved
+-- socket that still has carrier. Empty when the uplink bridge is itself
+-- VLAN-aware (netmodel's backend) or cannot be read: the premise (uplink
+-- lookups at VID 0) does not hold, and any entry openUF installed earlier is
+-- withdrawn.
+--
+-- Never a MAC the uplink bridge has learned on one of its own ports: that host
+-- is on the management network, and a host entry would swallow its frames.
+-- Every input is already in hand for this pass (the station loop, the FDB dump
+-- and tap read the port loop took); the only new reads are one sysfs flag per
+-- bridge.
+function M.host_fdb_want(si, uplink_bridge, sta_where, moved_socks, self_macs)
+	if si.bridge_filters_vlans(uplink_bridge) ~= false then return {} end
+	local aware = {}
+	local function is_aware(br)
+		if not br or br == uplink_bridge then return false end
+		if aware[br] == nil then aware[br] = si.bridge_filters_vlans(br) == true end
+		return aware[br]
+	end
+	local want = {}
+	for mac, ifname in pairs(sta_where or {}) do
+		local ok, br = pcall(si.bridge_of, ifname)
+		if ok and is_aware(br) then want[mac:lower()] = true end
+	end
+	local tap
+	for _, s in ipairs(moved_socks or {}) do
+		if s.up and is_aware(s.bridge) then
+			tap = tap or si.nft_tap()
+			for _, mac in ipairs((tap and tap.macs or {})[s.ifname] or {}) do
+				want[mac:lower()] = true
+			end
+		end
+	end
+	if next(want) == nil then return want end
+	local learned = si.bridge_fdb_ports(uplink_bridge)
+	for mac in pairs(want) do
+		if learned[mac] or (self_macs and self_macs[mac]) then want[mac] = nil end
+	end
+	return want
+end
+
 function M.build(ctx, st, cfg, ufhw)
 	local function loadavg()
 		local ok, la = pcall(ctx._sysinfo.loadavg)
@@ -1326,6 +1370,8 @@ function M.build(ctx, st, cfg, ufhw)
 	local mgmt_vlan = (cfg and cfg.net and cfg.net.lan_vlanid) or 1
 
 	local port_table = {}
+	-- Sockets openUF moved out of the uplink bridge, for host_fdb_want.
+	local moved_socks = {}
 	for _, p in ipairs(ports) do
 		-- Link state from the kernel, not from the netdev merely existing:
 		-- an unused socket exists in /proc/net/dev and is idle, and
@@ -1411,6 +1457,10 @@ function M.build(ctx, st, cfg, ufhw)
 			-- forks `nft` at all.
 			local allow_tap = (uplink_bridge ~= nil and sock_bridge ~= nil
 				and sock_bridge ~= uplink_bridge)
+			if allow_tap then
+				moved_socks[#moved_socks + 1] = {ifname = p.ifname,
+					bridge = sock_bridge, up = entry.up}
+			end
 			-- Which VLAN this socket carries, read off the bridge openUF
 			-- moved it into rather than plumbed down from the push: that
 			-- bridge IS the VLAN (ucihelper names it br-openuf<vid>), so
@@ -1433,6 +1483,13 @@ function M.build(ctx, st, cfg, ufhw)
 				port_vlan, self_macs, station_macs))
 		end
 		port_table[#port_table + 1] = entry
+	end
+	if uplink_bridge and ctx._switchvlan and ctx._switchvlan.reconcile_host_fdb then
+		pcall(function()
+			ctx._switchvlan.reconcile_host_fdb(uplink_bridge,
+				M.host_fdb_want(ctx._sysinfo, uplink_bridge, shape_obs.where, moved_socks, self_macs),
+				ctx._sysinfo.bridge_host_macs(uplink_bridge))
+		end)
 	end
 
 	-- lldp_table (field names confirmed against the real controller's OXMua

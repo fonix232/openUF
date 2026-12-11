@@ -1667,6 +1667,38 @@ function M.bridge_of(ifname)
 	end)
 end
 
+-- One `bridge fdb show br <bridge>` per pass, shared by every reader of that
+-- bridge's FDB below: the learned hosts (bridge_fdb_ports), their VLANs
+-- (bridge_fdb_vlans) and the host entries switchvlan installs
+-- (bridge_host_macs) come out of the same dump.
+function M.bridge_fdb_text(bridge)
+	if not bridge then return nil end
+	return pass_memo("fdb_text:" .. bridge, function()
+		return M._run_cmd("bridge fdb show br " .. bridge) or ""
+	end)
+end
+
+-- {[mac] = true} for the host entries on the bridge device itself -- what
+-- `bridge fdb replace <mac> dev <bridge> self local` creates, and what DSA
+-- programs into the switch as "deliver to the CPU port". They print as
+-- `<mac> dev <bridge> [vlan N] master <bridge> permanent`; a port's own
+-- address names the port after `dev`, and the bridge's own uc/mc list prints
+-- with `self`, so neither matches.
+function M.bridge_host_macs(bridge)
+	local set = {}
+	local out = M.bridge_fdb_text(bridge)
+	if not out or out == "" then return set end
+	local dev = " dev " .. bridge .. " "
+	for line in out:gmatch("[^\n]+") do
+		if line:find(dev, 1, true) and line:find("permanent", 1, true)
+			and not line:find("self", 1, true) then
+			local mac = line:match("^(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)%s")
+			if mac then set[mac:lower()] = true end
+		end
+	end
+	return set
+end
+
 -- {[mac] = port_ifname} for every host the bridge has LEARNED, from one
 -- `bridge fdb show br <bridge>`.
 --
@@ -1685,7 +1717,7 @@ function M.bridge_fdb_ports(bridge)
 	-- strict subset of what is already here.
 	return pass_memo("fdb_br:" .. bridge, function()
 	local ports = {}
-	local out = M._run_cmd("bridge fdb show br " .. bridge)
+	local out = M.bridge_fdb_text(bridge)
 	if not out or out == "" then return ports end
 	for line in out:gmatch("[^\n]+") do
 		if line:find("master") and not line:find("self")
@@ -1707,7 +1739,7 @@ function M.bridge_fdb_vlans(bridge)
 	if not bridge then return {} end
 	return pass_memo("fdbvlan_br:" .. bridge, function()
 		local vlans = {}
-		local out = M._run_cmd("bridge fdb show br " .. bridge)
+		local out = M.bridge_fdb_text(bridge)
 		for line in tostring(out or ""):gmatch("[^\n]+") do
 			if line:find("master") and not line:find("self") and not line:find("permanent") then
 				local mac = line:match("^(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
@@ -1719,11 +1751,14 @@ function M.bridge_fdb_vlans(bridge)
 	end)
 end
 
--- Does this bridge filter VLANs? (sysfs, no fork)
+-- Does this bridge filter VLANs? sysfs, no fork: true, false, or nil when
+-- the bridge cannot be read (gone, not a bridge, or an unsafe name).
 function M.bridge_filters_vlans(bridge)
-	if not bridge then return false end
+	if not (type(bridge) == "string" and bridge:match("^[%w][%w%-%._]*$")) then return nil end
 	local v = M._read_file("/sys/class/net/" .. bridge .. "/bridge/vlan_filtering")
-	return v ~= nil and v:match("^%s*1") ~= nil
+	v = v and v:match("%d")
+	if v == nil then return nil end
+	return v == "1"
 end
 
 -- Which bridge port -- i.e. which socket -- the uplink cable is in, as an

@@ -1068,14 +1068,16 @@ back verbatim and returns the sockets from the VLAN bridges.
 > **Reassigning a port does not re-address the device plugged into it.** Moving a socket
 > between bridges is invisible to the attached host: its link never drops, so it keeps the
 > lease it already had — now on the wrong subnet — and simply goes quiet. Bounce the port
-> (`ip link set lan2 down; ip link set lan2 up`) to make it re-DHCP. Verify the move by
-> watching the counters rather than by waiting for the client to reappear —
-> `cat /proc/net/dev` should show the socket's rx bytes and the tagged uplink's tx bytes
-> climb by *the same amount*, which is the whole path proving itself.
+> (`ip link set lan2 down; ip link set lan2 up`) to make it re-DHCP. Verify the move with a
+> reply from the device (ping it from another network), not with `/proc/net/dev`: those
+> counters see only what reaches the CPU, so they look right while the switch drops the
+> device's frames in hardware. `ethtool -S <socket>` shows the drops: `RxFiltering` climbing
+> with `RxUnicast` means the switch is discarding the device's unicast.
 
 **openUF turns MAC learning off on every socket it moves**, with a `config device` section
-named `openuf_brport<vid>_<socket>`. This is not a tuning knob; without it the port is a
-one-way street.
+named `openuf_brport<vid>_<socket>`. On a VLAN-unaware bridge, without it the port is a
+one-way street. Now that the bridge is VLAN-aware (below), learning on was measured to work
+too. The override stays because the nftables tap keys on it.
 
 `br-openuf<vid>` is a *software* bridge — `wan.10` is an 8021q device the switch knows
 nothing about — but the moved socket is still a real port on the same ASIC as the uplink,
@@ -1101,6 +1103,23 @@ Two consequences worth knowing:
   is the gateway. **openUF works around this with an nftables tap** (below); you do not have
   to do anything, but it is why a `bridge openuf_learn` table exists on a board with an
   assigned socket.
+- **The VLAN bridge is VLAN-aware** (`vlan_filtering '1'` on `openuf_brdev<vid>`, set only
+  while it holds a socket). This is the other direction of the same hazard: with every bridge
+  VLAN-unaware, the uplink (learning on in `br-lan`) files the gateway in the shared table,
+  and every unicast frame the attached device sends to it is dropped in hardware. A
+  VLAN-aware socket looks frames up under its own VLAN (1, the kernel default), where the
+  uplink never learns, so they reach the CPU. There are no `bridge-vlan` sections, so netifd
+  keeps VLAN 1 on every member, including the VAPs wpad recreates. Applying it reloads the
+  network, which bounces the socket's link once.
+- **`br-lan` holds a host entry for each host on that VLAN** (`bridge fdb show` lists
+  `<mac> dev br-lan master br-lan permanent`; `/tmp/openuf-hostfdb` records which ones openUF
+  added). Without them the uplink floods the gateway's traffic for those hosts, still tagged,
+  out of every other `br-lan` socket
+  ([evidence](PROTOCOL-VALIDATION.md#the-vlans-hosts-need-a-host-entry-on-the-uplink-bridge)).
+  openUF adds them for the VLAN bridge's live stations and the assigned socket's hosts, and
+  withdraws them within a heartbeat of a host leaving. Stopping openUF removes them. The catch:
+  a device that keeps its MAC while moving from that VLAN to the management network on the
+  same AP is unreachable from `br-lan`'s ports until then.
 - **A live reassignment converges slowly.** An entry the ASIC learned while the socket was
   still in `br-lan` is already there, cannot be deleted (`bridge fdb del … self` answers
   `No such file or directory`, `bridge fdb flush` answers `Not supported`) and does not
@@ -2396,6 +2415,7 @@ grep -o '"mac":"[^"]*"' /etc/openuf/state.json # openUF's identity
 | Device adopts, reports ports and statistics, but no pushed WLAN is ever created | `libuci-lua` missing — every radio and WLAN read fails silently and `radio_table` goes out empty, so the controller has no radio to push onto. openUF says so at startup; `apk add libuci-lua` and restart |
 | SSID not appearing after adoption | Check `uci show wireless`, check `loglevel` in `/var/log/openuf.log` |
 | `lldp_table` empty | `lldpd` not running — run `/etc/init.d/lldpd start` |
+| A device on a port assigned to a VLAN gets DHCP and its broadcasts arrive, but nothing can reach it (DSA boards) | The switch drops its unicast in hardware: `ethtool -S <socket>` shows `RxFiltering` rising with `RxUnicast`. Check that `cat /sys/class/net/br-openuf<vid>/bridge/vlan_filtering` reads `1` and `uci get network.openuf_brdev<vid>.vlan_filtering` exists; a Force Provision writes it |
 | A wireless client shows no IP, hostname or IPv6 address | The AP knows a client's addresses only from its own caches: `cat /proc/net/arp` for the IPv4 address, `ip -6 neigh show` for the IPv6 ones (global and ULA only, link-local left out), and `/tmp/dhcp.leases` for the hostname, which exists only when this device runs the DHCP server. A bridged AP that never exchanges packets with the client has no entry, and its `sta_table` entry leaves the field out. With a UniFi OS gateway (UDM, UCG) connected in the site, the gateway sets the client's IP and its hostname wins over the AP's. Busybox `ip` lists the neighbour cache, so no extra package is needed |
 | Wired clients reach LAN peers but not the gateway or internet, while WiFi clients on the same AP are fine (DSA boards) | The VLAN-SSID bridge shares the physical uplink with `br-lan`, so the switch's single hardware FDB learns the router's MAC against the tagged port. openUF sets `learning '0'` on that port to prevent it — check `bridge fdb show` for the router's MAC carrying `offload` on `<uplink>.<vid>` instead of the bare uplink, and confirm `network.openuf_brport<vid>` exists |
 | Controller's SSH login as `ubnt` fails; `logread` shows dropbear's "User 'ubnt' has invalid shell, rejected" | An account an older openUF made, before its shell was listed in `/etc/shells`. `/etc/init.d/openuf restart` lists it. |

@@ -3122,4 +3122,64 @@ return {
 			assert_false(has(raised.wifi_caps2, 0x200), "neighbour scan dropped with no scan configured")
 		end
 	},
+	{
+		name = "inform json: a moved socket's tapped host gets a host entry on the uplink bridge",
+		fn = function()
+			local si, sv = inform._sysinfo, inform._switchvlan
+			local saved = {si.bridge_filters_vlans, si.nft_tap, sv.reconcile_host_fdb}
+			local got
+			si.bridge_filters_vlans = function(b) return b == "br-openuf10" end
+			si.nft_tap = function()
+				return {macs = {lan3 = {"00:00:5e:00:53:41", "00:00:5e:00:53:21"}}, ips = {}}
+			end
+			sv.reconcile_host_fdb = function(bridge, want) got = {bridge = bridge, want = want} end
+			local ok, err = pcall(build_dsa, {master = {lan3 = "br-openuf10"}, live = "lan3"})
+			si.bridge_filters_vlans, si.nft_tap, sv.reconcile_host_fdb = saved[1], saved[2], saved[3]
+			if not ok then error(err, 0) end
+			assert_eq(got and got.bridge, "br-lan", "reconciled on the uplink bridge")
+			assert_true(got.want["00:00:5e:00:53:41"], "the host the tap saw on lan3")
+			assert_nil(got.want["00:00:5e:00:53:21"], "not one br-lan learned on the uplink")
+		end
+	},
+	{
+		name = "inform: host_fdb_want asks for the VLAN side's live hosts only",
+		fn = function()
+			local aware = {["br-lan"] = false, ["br-openuf10"] = true, ["br-openuf20"] = false}
+			local master = {["phy0-ap1"] = "br-openuf10", ["phy0-ap0"] = "br-lan",
+				["phy1-ap1"] = "br-openuf20"}
+			local tap_reads = 0
+			local si = {
+				bridge_filters_vlans = function(b) return aware[b] end,
+				bridge_of = function(i) return master[i] end,
+				nft_tap = function()
+					tap_reads = tap_reads + 1
+					return {macs = {lan2 = {"00:00:5e:00:53:21"}, lan3 = {"00:00:5e:00:53:22"}}}
+				end,
+				bridge_fdb_ports = function() return {["00:00:5e:00:53:13"] = "wan"} end,
+			}
+			local want = inform._report.host_fdb_want(si, "br-lan", {
+				["00:00:5e:00:53:11"] = "phy0-ap1",  -- station, VLAN-aware bridge
+				["00:00:5e:00:53:12"] = "phy0-ap0",  -- station on the uplink bridge
+				["00:00:5e:00:53:14"] = "phy1-ap1",  -- WLAN-only VLAN: VLAN-unaware
+				["00:00:5e:00:53:13"] = "phy0-ap1",  -- also learned by the uplink bridge
+			}, {
+				{ifname = "lan2", bridge = "br-openuf10", up = true},
+				{ifname = "lan3", bridge = "br-openuf10", up = false},
+			}, {})
+			local got = {}
+			for mac in pairs(want) do got[#got + 1] = mac end
+			table.sort(got)
+			assert_eq(table.concat(got, ","), "00:00:5e:00:53:11,00:00:5e:00:53:21",
+				"live station and tapped host with carrier, nothing else")
+			local reads = tap_reads
+			inform._report.host_fdb_want(si, "br-lan", {}, {}, {})
+			assert_eq(tap_reads, reads, "no moved socket, no nft read")
+			aware["br-lan"] = true
+			assert_eq(next(inform._report.host_fdb_want(si, "br-lan",
+				{["00:00:5e:00:53:11"] = "phy0-ap1"}, {}, {})), nil, "VLAN-aware uplink bridge: nothing")
+			aware["br-lan"] = nil
+			assert_eq(next(inform._report.host_fdb_want(si, "br-lan",
+				{["00:00:5e:00:53:11"] = "phy0-ap1"}, {}, {})), nil, "unreadable uplink bridge: nothing")
+		end
+	},
 }
