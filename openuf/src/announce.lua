@@ -290,18 +290,41 @@ end
 -- chain is walked again in the same call. Trade: a nearer netdev that gains
 -- an address while the remembered one keeps its own is reported up to
 -- IP_HOLDER_TTL late; a renewal on the same netdev is read live every tick.
+--
+-- And the answer itself is remembered against the text of /proc/net/fib_trie
+-- (M._last), which inform reads every heartbeat: adding or removing an IPv4
+-- address adds or removes its /32 LOCAL entry there, and a netdev going down
+-- drops its routes, so an unchanged trie means an unchanged answer and no
+-- fork at all (0.2 ms on the Archer C5, against ~8 ms for one `ip`; upstream
+-- d03d04a). No address is never remembered: a fork that failed reads the
+-- same as an address that is not there yet, and the caller waits on it.
 M.IP_HOLDER_TTL = 300
 M._now = os.time
 M._ip_holder = nil   -- {port = iface, dev = netdev, until = s}
+M.FIB_TRIE = "/proc/net/fib_trie"
+M._last = nil        -- {port = iface, trie = <fib_trie text>, ip = <byte table>}
 function M.get_ip(iface)
 	iface = iface or "eth0"
-	local h, now = M._ip_holder, M._now()
-	if h and h.port == iface and now < h["until"] and now >= h["until"] - M.IP_HOLDER_TTL then
-		local ip = ipv4_of(h.dev)
-		if ip then return ip end
+	-- Read BEFORE the walk: an address that changes between the two leaves a
+	-- trie that differs from the next read, never one that matches it.
+	local trie = M._read_file(M.FIB_TRIE)
+	local l = M._last
+	if l and trie and l.port == iface and l.trie == trie then
+		return {l.ip[1], l.ip[2], l.ip[3], l.ip[4]}
 	end
-	local ip, dev = walk(iface)
-	M._ip_holder = ip and {port = iface, dev = dev, ["until"] = now + M.IP_HOLDER_TTL} or nil
+	M._last = nil
+	local h, now = M._ip_holder, M._now()
+	local ip, dev
+	if h and h.port == iface and now < h["until"] and now >= h["until"] - M.IP_HOLDER_TTL then
+		ip = ipv4_of(h.dev)
+	end
+	if not ip then
+		ip, dev = walk(iface)
+		M._ip_holder = ip and {port = iface, dev = dev, ["until"] = now + M.IP_HOLDER_TTL} or nil
+	end
+	if ip and trie then
+		M._last = {port = iface, trie = trie, ip = {ip[1], ip[2], ip[3], ip[4]}}
+	end
 	return ip
 end
 

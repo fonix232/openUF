@@ -591,12 +591,47 @@ end
 -- does e.g. on a docker bridge network that disallows UDP broadcast -- call
 -- os.exit(1) and kill the whole inform process before the actual inform loop
 -- ever runs. Suppress it for the load (require caches, so there is only one).
-function M._populate_net_info(st, cfg)
+local function load_announce()
 	local prev_test_mode = OPENUF_TEST_MODE
 	OPENUF_TEST_MODE = true
 	local ok_ann, announce = pcall(require, "announce")
 	OPENUF_TEST_MODE = prev_test_mode
-	if not ok_ann then return end
+	return ok_ann and announce or nil
+end
+
+-- The IPv4 address of dev.conf.net.lan_cpueth, or of the bridge it is
+-- enslaved to, as a dotted string, or nil while it has none.
+function M._read_ip(cfg)
+	local announce = load_announce()
+	if not announce then return nil end
+	local ip = announce.get_ip(cfg and cfg.net and cfg.net.lan_cpueth or "eth1")
+	return ip and string.format("%d.%d.%d.%d", ip[1], ip[2], ip[3], ip[4]) or nil
+end
+
+-- st.ip again, every heartbeat, as UniFi firmware reads br0's address each
+-- time it builds an inform (upstream d03d04a). Read only now and then, a
+-- daemon that started before the DHCP lease reported 0.0.0.0, and a renewal
+-- that moved the address went unseen. Returns whether there is an address;
+-- logs each change and the start of a wait.
+function M._refresh_ip(st, cfg)
+	local ip = M._read_ip(cfg)
+	if ip ~= st.ip then
+		if ip then
+			io.stderr:write("inform: address " .. ip .. "\n")
+		else
+			io.stderr:write("inform: waiting for an IPv4 address on "
+				.. tostring(cfg and cfg.net and cfg.net.lan_cpueth or "eth1")
+				.. " or its bridge; no inform until it has one\n")
+		end
+		st.ip = ip
+		st.netmask = ip and M._netmask_of(ip) or nil
+	end
+	return ip ~= nil
+end
+
+function M._populate_net_info(st, cfg)
+	local announce = load_announce()
+	if not announce then return end
 
 	local iface = cfg and cfg.net and cfg.net.lan_cpueth or "eth1"
 	-- The identity MAC (board.lua: the MAC the network already knows the AP
@@ -1166,9 +1201,9 @@ function M._tick(st, cfg, ufhw, ctx)
 	ctx.last_mtime = M._reload_if_changed(st, cfg, ctx.last_mtime, ctx)
 	-- attended-sysupgrade update check (config.advertise_updates); never blocks.
 	pcall(M._upgrade.tick, M._time(), cfg and cfg.config)
-	-- The reported address was read once at startup; a DHCP renumbering or a
-	-- controller-driven Management VLAN move changes it underneath. Cheap
-	-- enough every five minutes (sysfs reads, no ubus).
+	-- The address itself is read every heartbeat (_refresh_ip); MAC,
+	-- hostname and netmask are re-read every five minutes, and a network plan's
+	-- default route repaired.
 	local now = M._time()
 	if not ctx.next_netinfo then
 		ctx.next_netinfo = now + 300
@@ -1262,6 +1297,18 @@ function M._tick(st, cfg, ufhw, ctx)
 	end
 	-- What this payload reports as quickscan_scanning (report.lua reads it).
 	local qs_sent = M._quickscan_pending
+
+	-- No address, no inform: UniFi firmware's mcad waits on
+	-- /var/run/ipready.br0 ("Waiting for IP", firmware-confirmed for U7LR
+	-- 6.8.2) rather than tell the controller it is at 0.0.0.0. Everything
+	-- above is local and has run; a read that throws is not taken as no
+	-- address. The rollback window is still judged: a plan that took the
+	-- address away must roll back.
+	local ok_ip, has_ip = pcall(M._refresh_ip, st, cfg)
+	if ok_ip and not has_ip then
+		if M._netmodel_check(st, cfg, false) == "rolled_back" then return 5 end
+		return ctx.interval
+	end
 
 	local ok_b, json_str = pcall(M.build_json, st, cfg, ufhw)
 	-- build_json opens a ucihelper lookup pass and closes it on its normal

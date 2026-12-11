@@ -2922,7 +2922,8 @@ Everything openUF sends. Names were audited against the controller's own Device 
 |---|---|
 | `_type` | `"state"` |
 | `default`, `state` | `not adopted`; `2` connected / `0` unadopted |
-| `mac`, `serial`, `model`, `platform`, `hostname`, `ip` | `serial` is the MAC with colons stripped |
+| `mac`, `serial`, `model`, `platform`, `hostname` | `serial` is the MAC with colons stripped |
+| `ip` | The IPv4 address of `lan_cpueth`, or of the bridge (or bridge VLAN device) holding it, read for every inform; remembered against `/proc/net/fib_trie`, so an unchanged trie costs no fork. With no address no inform goes out: `mcad` waits on `/var/run/ipready.br0` ("Waiting for IP") the same way (firmware-confirmed for U7LR 6.8.2). The network rollback window is still judged on such a heartbeat |
 | `inform_url`, `cfgversion`, `uptime`, `time` | |
 | **`version`** | **Bare firmware version only — never model-prefixed.** See below. |
 | `required_version`, `bootrom_version`, `country_code` | `bootrom_version` has no counterpart anywhere in the device schema (closest is `boot_time`, a timestamp); likely ignored, left as-is for want of evidence to rename it to. |

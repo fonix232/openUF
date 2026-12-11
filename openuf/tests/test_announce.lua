@@ -4,6 +4,9 @@
 OPENUF_TEST_MODE = true				-- suppress main loop
 local announce = dofile("src/announce.lua")
 local tlv = announce._tlv
+-- No trie: get_ip remembers nothing across tests, the host's own routes
+-- never decide an answer. The fib_trie test points it back.
+announce.FIB_TRIE = "/nonexistent/openuf-test-fib_trie"
 
 -- Minimal config for packet building (fixed values for deterministic tests)
 local function sample_cfg(overrides)
@@ -437,6 +440,67 @@ return {
 				assert_true(#cmds > 1, "after the TTL the chain is walked again")
 			end)
 			announce._popen, announce._now, announce._ip_holder = orig, orig_now, nil
+			if not ok then error(err, 0) end
+		end
+	},
+	{
+		name = "announce: get_ip answers from memory while /proc/net/fib_trie is unchanged",
+		fn = function()
+			-- inform asks every heartbeat; an unchanged trie means no address
+			-- was added or removed, so the answer stands without a fork.
+			local orig, orig_read, orig_trie = announce._popen, announce._read_file, announce.FIB_TRIE
+			local asked, trie, addr = {}, "trie-1", "192.0.2.2"
+			announce._popen = function(cmd)
+				asked[#asked + 1] = cmd
+				if cmd:match("readlink /sys/class/net/eth1/master") then
+					return "../../../../../virtual/net/br-lan\n"
+				end
+				if addr and cmd == "ip -4 addr show dev br-lan" then
+					return "    inet " .. addr .. "/24 brd 192.0.2.255 scope global br-lan\n"
+				end
+				return ""
+			end
+			announce.FIB_TRIE = "/proc/net/fib_trie"
+			announce._read_file = function(path)
+				if path == announce.FIB_TRIE then return trie end
+				return nil
+			end
+			announce._ip_holder, announce._last = nil, nil
+			local ok, err = pcall(function()
+				local first = announce.get_ip("eth1")
+				assert_eq(table.concat(first, "."), "192.0.2.2", "walked")
+				assert_true(#asked > 1, "the first call walks eth1 to br-lan")
+				first[1] = 0  -- the caller's table, not the remembered one
+				asked = {}
+				for _ = 1, 5 do
+					local ip = announce.get_ip("eth1")
+					assert_eq(table.concat(ip, "."), "192.0.2.2", "same address")
+					ip[1] = 0
+				end
+				assert_eq(#asked, 0, "no fork while the trie is unchanged")
+				announce.get_ip("eth0")
+				assert_true(#asked > 0, "another port is not answered from eth1's memory")
+				announce.get_ip("eth1")
+				asked = {}
+				-- A renewal that moved the address changes the trie.
+				trie, addr = "trie-2", "192.0.2.5"
+				assert_eq(table.concat(announce.get_ip("eth1"), "."), "192.0.2.5", "the new address")
+				assert_eq(#asked, 1, "one fork, to the remembered holder")
+				-- No address is never remembered: a fork that failed reads the same.
+				asked, trie, addr = {}, "trie-3", nil
+				assert_nil(announce.get_ip("eth1"), "gone")
+				local n = #asked
+				assert_nil(announce.get_ip("eth1"), "still gone")
+				assert_true(#asked > n, "asked again with the trie unchanged")
+				-- An unreadable trie remembers nothing.
+				asked, trie, addr = {}, nil, "192.0.2.5"
+				announce.get_ip("eth1")
+				local m = #asked
+				announce.get_ip("eth1")
+				assert_eq(#asked, m + 1, "without a trie, every call asks the holder")
+			end)
+			announce._popen, announce._read_file, announce.FIB_TRIE = orig, orig_read, orig_trie
+			announce._ip_holder, announce._last = nil, nil
 			if not ok then error(err, 0) end
 		end
 	},

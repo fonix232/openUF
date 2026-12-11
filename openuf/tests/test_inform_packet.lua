@@ -27,6 +27,11 @@ local function drain_sweeps()
 	return n
 end
 
+-- The address: the test box has no eth1, and a heartbeat with no address
+-- sends no inform. The address tests swap the real one back in.
+local real_read_ip = inform._read_ip
+inform._read_ip = function() return "192.0.2.10" end
+
 -- Redirect state file to /tmp so handle_response tests don't need /etc/openuf
 inform._state._state_file = "/tmp/openuf_test_inform.json"
 -- ...and the bootstrap account's lock state away from the host's /etc/shadow:
@@ -6394,6 +6399,105 @@ return {
 				inform._reload_if_changed, inform._rrm_tick, inform._netmodel =
 				orig.build_json, orig.build_packet, orig.http_post, orig.parse_packet,
 				orig.reload, orig.rrm, orig.nm
+		end
+	},
+	{
+		name = "inform: no inform while the AP has no address, then the first heartbeat after it has one",
+		fn = function()
+			-- UniFi firmware's mcad waits on /var/run/ipready.br0 rather than
+			-- inform with 0.0.0.0, and reads br0's address for every inform.
+			local orig = {
+				build_json = inform.build_json, build_packet = inform.build_packet,
+				http_post = inform.http_post, parse_packet = inform.parse_packet,
+				handle_response = inform.handle_response, nm = inform._netmodel,
+				reload = inform._reload_if_changed, rrm = inform._rrm_tick,
+				read_ip = inform._read_ip, block = inform._block_resync,
+				netmask = inform._netmask_of, stderr = io.stderr,
+			}
+			local log = {}
+			io.stderr = {write = function(_, m) log[#log + 1] = m end}
+			inform._reload_if_changed = function(_, _, last) return last end
+			inform._rrm_tick = function() return false end
+			inform._netmask_of = function() return "255.255.255.0" end
+			local resyncs = 0
+			inform._block_resync = function() resyncs = resyncs + 1 end
+			local checks = {}
+			inform._netmodel = {check = function(_, ok) checks[#checks + 1] = ok return nil end}
+			local reported
+			inform.build_json = function(st) reported = st.ip; return "{}" end
+			inform.build_packet = function() return "pkt" end
+			local posts = 0
+			inform.http_post = function() posts = posts + 1; return "body" end
+			inform.parse_packet = function() return '{"_type":"noop"}' end
+			inform.handle_response = function() return false end
+			local addr
+			inform._read_ip = function() return addr end
+			local ok, err = pcall(function()
+				local ctx = {interval = 10, backoff = 10}
+				local st = sample_state({adopted = true, ip = "192.0.2.7", netmodel_pending = {fp = "x"}})
+
+				assert_eq(inform._tick(st, nil, nil, ctx), 10, "no address: the normal cadence")
+				assert_eq(posts, 0, "and no inform")
+				assert_nil(st.ip, "the address read earlier is gone with it")
+				assert_nil(st.netmask, "and its netmask")
+				assert_eq(resyncs, 1, "the local resyncs still run")
+				assert_eq(checks[1], false, "the rollback window counts it as unanswered")
+				assert_eq(#log, 1, "the wait is logged")
+				assert_true(log[1]:find("waiting for an IPv4 address on eth1", 1, true) ~= nil, log[1])
+				inform._tick(st, nil, nil, ctx)
+				assert_eq(posts, 0, "still no inform")
+				assert_eq(#log, 1, "logged once per wait, not per heartbeat")
+
+				st.netmodel_pending = nil
+				addr = "192.0.2.3"
+				inform._tick(st, nil, nil, ctx)
+				assert_eq(posts, 1, "the next heartbeat informs")
+				assert_eq(reported, "192.0.2.3", "with the new address")
+				assert_eq(st.netmask, "255.255.255.0", "and its netmask")
+				assert_true(log[2]:find("address 192.0.2.3", 1, true) ~= nil, tostring(log[2]))
+				inform._tick(st, nil, nil, ctx)
+				assert_eq(#log, 2, "an unchanged address is not logged again")
+
+				addr = "192.0.2.4"
+				inform._tick(st, nil, nil, ctx)
+				assert_eq(reported, "192.0.2.4", "a renewal that moved it is reported at once")
+				assert_eq(posts, 3, "every heartbeat with an address informs")
+
+				-- A read that throws is not proof of no address.
+				inform._read_ip = function() error("boom") end
+				inform._tick(st, nil, nil, ctx)
+				assert_eq(posts, 4, "a failed read still informs")
+				assert_eq(reported, "192.0.2.4", "with the last address")
+			end)
+			io.stderr = orig.stderr
+			inform.build_json, inform.build_packet, inform.http_post, inform.parse_packet,
+				inform.handle_response, inform._netmodel, inform._reload_if_changed,
+				inform._rrm_tick, inform._read_ip, inform._block_resync, inform._netmask_of =
+				orig.build_json, orig.build_packet, orig.http_post, orig.parse_packet,
+				orig.handle_response, orig.nm, orig.reload, orig.rrm, orig.read_ip,
+				orig.block, orig.netmask
+			if not ok then error(err, 0) end
+		end
+	},
+	{
+		name = "inform: _read_ip asks announce for lan_cpueth, as a dotted string",
+		fn = function()
+			local announce = require("announce")
+			local orig = announce.get_ip
+			local asked = {}
+			announce.get_ip = function(iface)
+				asked[#asked + 1] = iface
+				if iface == "eth0" then return {192, 0, 2, 9} end
+				return nil
+			end
+			local ok, err = pcall(function()
+				assert_eq(real_read_ip({net = {lan_cpueth = "eth0"}}), "192.0.2.9", "formatted")
+				assert_nil(real_read_ip({net = {lan_cpueth = "eth2"}}), "none on eth2")
+				assert_nil(real_read_ip(nil), "nor on the eth1 default")
+				assert_eq(table.concat(asked, " "), "eth0 eth2 eth1", "asks the configured port")
+			end)
+			announce.get_ip = orig
+			if not ok then error(err, 0) end
 		end
 	},
 	{
