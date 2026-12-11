@@ -185,6 +185,7 @@ local test_files = {
 	"tests/test_ucihelper.lua",
 	"tests/test_wlan_bss.lua",
 	"tests/test_capsfeatures.lua",
+	"tests/test_wlansched.lua",
 	"tests/test_roamassist.lua",
 	"tests/test_usteer.lua",
 	"tests/test_netconfig.lua",

@@ -1804,7 +1804,16 @@ enforced.
   `guest_vaps_down`, so a daemon restart in between leaves them down until the controller
   answers. One whose beacon does not restart goes down again and stays in that list, and
   every later answer tries again. Without `hostapd-utils` the WLANs cannot come back on the
-  air: they stay down, and the log says so once.
+  air: they stay down, and the log says so once. A guest WLAN's VLAN netdevs
+  (`<bss>-<vid>`, from Private Pre-Shared Keys or MAC-based VLANs) go down with it, since
+  mac80211 closes them with their BSS and nothing else opens them again. openUF brings
+  each one listed in hostapd's `/var/run/hostapd-<bss>.vlan` up together with the BSS,
+  holding hostapd (`kill -STOP`, at most 2 s) meanwhile: hostapd reinstalls every group
+  key of the BSS when it sees it come up, and the key of a VLAN still down is refused,
+  which would break broadcast to that VLAN's clients until the next group rekey. A
+  bring-up in which a VLAN netdev stays down is undone and retried. To check one:
+  `cat /sys/class/net/<bss>-<vid>/flags` must be odd (up), and
+  `grep State /proc/$(pidof hostapd)/status` must not show `T` for more than 2 s.
 - One deliberate difference: when the controller comes back, UniFi firmware forgets every
   authorized guest and waits for the controller to re-authorize them. openUF keeps its
   list, and the controller re-sends `authorize-guest` for the same guests anyway.

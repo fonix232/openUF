@@ -2084,6 +2084,18 @@ temporary WPA2 WLAN on ath10k, ath9k, mt76 2.4 GHz and mt76 5 GHz DFS: three mis
 → every BSS DOWN with no SSID; one answer → back up with its SSID and channel. The fork's
 `wlansched.set_bss` is the same sequence, unit-tested only.
 
+A BSS's VLAN netdevs (`<bss>-<vid>`, PPSK or MAC-based VLANs) stay down after the parent's
+down/up: upstream confirmed on ath10k (6.12) that an AP_VLAN netdev is down after the
+parent's down/up until set up by hand. `set_bss` now brings up each netdev listed in
+`/var/run/hostapd-<bss>.vlan` with the BSS, hostapd held by SIGSTOP (background CONT
+after 2 s), because on INTERFACE-ENABLED hostapd reinstalls every group key and mac80211
+refuses one on a netdev that is down (ENETDOWN). Upstream's run on ath10k with a test
+AP_VLAN: VLAN back up (flags 0x1003), hostapd state S, beacon on, GTK reinstalled, the
+client rejoined. Stock U7LR 6.8.2 toggles only the parent VAP too, but its per-VLAN
+interfaces are hostapd-dynamic. In the fork only guest selfrun uses `set_bss` (the WLAN
+schedule goes through `disabled` + `wifi reload`, which recreates the VLANs). Unit-tested
+here only.
+
 #### The walled garden ("Pre-Authorization Access"): two forms, split by what the entry looks like
 
 Everything up to "This fork" is upstream's (e6395d7 and afd7b32, 2026-10-26 and 28), from
