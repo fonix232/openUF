@@ -41,7 +41,8 @@ return {
 						.. "; return 1;; update) return 0;; add) shift; echo \"$*\" > " .. dir .. "/added;; esac; }",
 				}, "\n")
 				local f = io.open(dir .. "/run.sh", "w")
-				f:write(stubs .. "\n. " .. os.getenv("PWD") .. "/files/openuf-bootstrap.init\nreinstall >/dev/null\n")
+				-- Relative to the cwd sh inherits: $PWD is unset when lua is not started by a shell.
+				f:write(stubs .. "\n. ./files/openuf-bootstrap.init\nreinstall >/dev/null\n")
 				f:close()
 				os.remove(dir .. "/added")
 				os.execute("sh " .. dir .. "/run.sh")
