@@ -15,6 +15,7 @@ local wire       = require("unifi.wire")
 local recognized = require("unifi.recognized")
 local mesh       = require("unifi.mesh")
 local network    = require("unifi.network")
+local util       = require("openwrt.util")
 local is_mac, is_hex32 = wire.is_mac, wire.is_hex32
 
 local M = {}
@@ -34,6 +35,7 @@ local M = {}
 -- duration: TU per channel; quiet leaves the refusal to the caller. iw
 -- reads its keywords in any order (a non-number ends the freq list).
 local function force_scan(ufuci, ifname, who, freqs, duration, quiet)
+	if not util.valid_ifname(ifname) then return false end
 	local extra = ""
 	if type(freqs) == "table" then
 		local list = {}
@@ -421,7 +423,15 @@ function M.handle(ctx, json_str, st, cfg)
 						-- the very next routine setparam cycle after adoption,
 						-- breaking the inform loop for good (http-only builds have
 						-- no luasec, so switching to that https URL is fatal).
-						if v ~= "" then st.inform_url = v end
+						-- Only an http(s) URL, as set-inform takes (syswrapper
+						-- is_url): anything else would end the inform loop for
+						-- good, the working URL already overwritten.
+						if v:find("^https?://[^/]") then
+							st.inform_url = v
+						elseif v ~= "" then
+							io.stderr:write("inform: setparam: refusing inform_url "
+								.. ("%q"):format(v) .. ", not an http(s) URL\n")
+						end
 					elseif k == "stun_url" then
 						-- The controller's STUN service, where the device keeps the
 						-- binding the controller wakes it through (stun.lua).

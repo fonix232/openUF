@@ -27,6 +27,7 @@
 ]]--
 
 local rrmscan = require("openwrt.rrmscan")
+local util    = require("openwrt.util")
 
 local M = {}
 
@@ -224,6 +225,7 @@ M._pending = {}
 -- allowed to be there. Returns "moved", or nil plus the reason it was left
 -- alone. si: the sysinfo reads, injectable.
 function M.reset_radio(now, radio, ifname, si)
+	if not util.valid_ifname(ifname) then return nil, "not an interface name" end
 	local want = tonumber(radio.channel)
 	if not want then return nil, "channel is not pinned" end
 

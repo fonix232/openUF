@@ -559,6 +559,22 @@ AES-128-CBC + PKCS#7, and the default `http://unifi:8080/inform` URL all match o
 implementation and fxkr/unifi-protocol-reverse-engineering's published documentation.
 `PKT_VERSION` is 1; the GCM AAD is the 40-byte header.
 
+**`unifi/packet.lua` refuses a response the firmware would refuse** (`mcad` `data_decrypt`, BZ2
+4.3.28 and U7LR 6.8.2); the tick then waits its normal interval:
+
+| Check | Firmware log |
+|---|---|
+| version other than 1 | `Invalid packet version, dropping` |
+| payload longer or shorter than the header's length | `data size doesn't match` |
+| flag `0x01` missing | `only support encrypted data` |
+| CBC while `use_aes_gcm` is on | `only support gcm encrypted data` |
+| GCM while it is off | `gcm encrypted data found, but not currently enabled` |
+| GCM payload under the 16-byte tag | (openUF's own; the firmware leaves it to the cipher) |
+
+"On" means the inform went out GCM (`use_gcm` in `state.json`). Taking an unflagged packet
+would let anyone on the plain-HTTP path push a `setparam` without the key; a CBC answer to a
+GCM inform is a downgrade nobody asked for.
+
 **A response is bounded at 1 MiB**, both as read off the socket and as decompressed
 (`unifi/http.lua`'s `MAX_RESPONSE`, `unifi/inflate.lua`'s `MAX_OUTPUT`); anything larger is a
 failed inform. A full config push is a few KB (largest lab push 4.5 KB). This is openUF's own
@@ -635,7 +651,10 @@ Two things real hardware does that the validation container had to be taught:
 
 `mgmt_url` is the **web UI deep link** (`https://host:8443/manage/site/default`), *not* an
 alias for `inform_url`. Treating them as the same key makes the device overwrite its working
-inform endpoint on the first routine post-adopt `setparam` and disappear permanently.
+inform endpoint on the first routine post-adopt `setparam` and disappear permanently. For the
+same reason a `setparam` `inform_url` that is not `http(s)://<host>…` is refused and logged, as
+`set-inform` refuses one; the firmware shows no such check (its `url_parse` knows only http and
+https), so this is openUF's own.
 
 ### Response `_type`s
 

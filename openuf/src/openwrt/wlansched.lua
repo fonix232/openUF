@@ -116,9 +116,7 @@ M._read_file = function(path)
 	return s
 end
 
-local function valid_ifname(n)
-	return type(n) == "string" and n:match("^[%w%-%._]+$") ~= nil and #n <= 15
-end
+local valid_ifname = require("openwrt.util").valid_ifname
 
 -- IFF_UP from sysfs. nil when the netdev does not exist.
 function M.is_up(ifname)

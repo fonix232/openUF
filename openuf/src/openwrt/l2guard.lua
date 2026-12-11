@@ -66,9 +66,7 @@ M.parse, M.spec_from = hardening.parse, hardening.spec_from
 
 -- ─── Apply ───────────────────────────────────────────────────────────────────
 
-local function valid_ifname(s)
-	return type(s) == "string" and s:match("^[%w%-%._]+$") ~= nil and #s <= 15
-end
+local valid_ifname = util.valid_ifname
 
 -- Rebuild the table to match spec on exactly these VAP netdevs. Returns the
 -- number of rules installed (0 when there was nothing to enforce or nothing

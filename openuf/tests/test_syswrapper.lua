@@ -183,6 +183,16 @@ return {
 		end
 	},
 	{
+		name = "syswrapper: nothing is looked up in the working directory",
+		fn = function()
+			-- The hook runs from wherever the controller's SSH session lands;
+			-- a state.lua, cjson.lua or cjson.so there was loaded and run.
+			assert_eq(sw._strip_cwd("./?.lua;/usr/share/lua/?.lua;./?/init.lua;/usr/lib/lua/?.lua"),
+				"/usr/share/lua/?.lua;/usr/lib/lua/?.lua", "every ./ entry dropped, order kept")
+			assert_eq(sw._strip_cwd("./?.so;/usr/lib/lua/?.so"), "/usr/lib/lua/?.so", "cpath too")
+		end
+	},
+	{
 		name = "syswrapper: 11k-scan leaves a dated request for the daemon",
 		fn = function()
 			local file = "/tmp/openuf_test_11k_request"

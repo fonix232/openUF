@@ -13,6 +13,8 @@ local hotspot2 = require("openwrt.hotspot2")
 
 local M = {}
 
+local util = require("openwrt.util")
+
 -- Injectable seams for tests
 M._uci        = nil  -- override with a mock UCI table; nil = require("uci")
 -- "Multicast and Broadcast Blocker" enforcement (nftables). Injectable so
@@ -1171,7 +1173,7 @@ function M.stop_releasing_dhcp_client(iface)
 	if not ok_j then return false end
 	local ok, st = pcall(cjson.decode, M._popen("ubus call network.interface." .. tostring(iface) .. " status") or "")
 	local dev = ok and type(st) == "table" and (st.l3_device or st.device) or nil
-	if type(dev) ~= "string" or not dev:match("^[%w%.%-_]+$") then return false end
+	if not util.valid_ifname(dev) then return false end
 	local pid = tonumber((M._read_file("/var/run/udhcpc-" .. dev .. ".pid") or ""):match("%d+"))
 	if not pid then return false end
 	local cmdline = (M._read_file("/proc/" .. pid .. "/cmdline") or ""):gsub("%z", " ")
@@ -3027,16 +3029,14 @@ local function owe_transition_ifname(iface)
 		and iface.config.owe_transition
 	if not (on == true or on == 1 or on == "1") then return nil end
 	-- Interpolated into a shell command line.
-	if type(iface.ifname) ~= "string" or not iface.ifname:match("^[%w%-%._]+$") then
-		return nil
-	end
+	if not util.valid_ifname(iface.ifname) then return nil end
 	return pass_memo("owe_peer:" .. iface.ifname, function()
 		local cjson = get_cjson()
 		if not cjson then return nil end
 		local out = M._popen("ubus call hostapd bss_info '{\"iface\":\"" .. iface.ifname .. "\"}'")
 		local ok, info = pcall(cjson.decode, out or "")
 		local peer = ok and type(info) == "table" and info.owe_transition_ifname
-		if type(peer) == "string" and peer:match("^[%w%-%._]+$") and peer ~= iface.ifname then
+		if util.valid_ifname(peer) and peer ~= iface.ifname then
 			return peer
 		end
 		return nil
@@ -3212,6 +3212,8 @@ function M.disconnect_station(mac)
 end
 
 function M.kick_station(ifname, mac)
+	-- Both go into a command line.
+	if not (util.valid_ifname(ifname) and util.is_mac(mac)) then return false end
 	M._run_cmd("hostapd_cli -i " .. ifname .. " deauthenticate " .. mac .. " 2>/dev/null")
 	return true
 end
@@ -3370,7 +3372,7 @@ local function backhaul_vap(s, radio)
 		_ifnames   = {},
 	}
 	local ifname = M.ifname_for_section(s[".name"])
-	if not (type(ifname) == "string" and ifname:match("^[%w%-%._]+$")) then return rec end
+	if not util.valid_ifname(ifname) then return rec end
 	rec._ifnames[1] = ifname
 	local addr = M._read_file("/sys/class/net/" .. ifname .. "/address")
 	addr = addr and addr:match("(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")

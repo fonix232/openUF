@@ -41,6 +41,7 @@ local dnswatch  = require("openwrt.dnswatch")
 local hosthints = require("openwrt.hosthints")
 local staphase  = require("openwrt.staphase")
 local http      = require("unifi.http")
+local util      = require("openwrt.util")
 local wlan      = require("unifi.wlan")
 local ports     = require("unifi.ports")
 local payload   = require("unifi.payload")
@@ -1892,6 +1893,8 @@ end
 -- Whether a station is on one netdev (the portal's ssid= with more than one
 -- guest SSID).
 M._station_on = function(ifname, mac)
+	-- Both go into a command line.
+	if not (util.valid_ifname(ifname) and util.is_mac(mac)) then return false end
 	local p = io.popen("iw dev " .. ifname .. " station get " .. mac .. " 2>/dev/null")
 	if not p then return false end
 	local out = p:read("*a") or ""
@@ -1906,7 +1909,7 @@ function M._guest_ssid_for(ssids, mac)
 	if #ssids <= 1 then return ssids[1] end
 	for _, ssid in ipairs(ssids) do
 		for _, n in ipairs(M._guest_live_ifnames({ssid})) do
-			if n:match("^[%w%-%._]+$") and M._station_on(n, mac) then return ssid end
+			if M._station_on(n, mac) then return ssid end
 		end
 	end
 	return ssids[1]

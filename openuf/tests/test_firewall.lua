@@ -82,7 +82,7 @@ return {
 				assert_contains(s, "chain input {\n\t\ttype filter hook input priority 0;",
 					"and frames from it to the AP itself")
 			end)
-			with_capture(function(cmds)
+			with_nft(function(_, cmds)
 				firewall.deauth("aa:bb:cc:dd:ee:01", {"wlan0;reboot", "-v", "wlan1"})
 				assert_eq(#cmds, 1, "a name that is not a netdev name is skipped")
 				assert_contains(cmds[1], "-i wlan1 ", "the good one still goes")

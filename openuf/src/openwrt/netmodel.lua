@@ -815,7 +815,8 @@ function M.repair_default_route(iface)
 	for _, r in ipairs(st.route or {}) do
 		if r.target == "0.0.0.0" and tonumber(r.mask) == 0 and r.nexthop then via = r.nexthop end
 	end
-	if not (dev and via and via:match("^%d+%.%d+%.%d+%.%d+$") and dev:match("^[%w%.%-_]+$")) then
+	if not (dev and via and via:match("^%d+%.%d+%.%d+%.%d+$")
+		and require("openwrt.util").valid_ifname(dev)) then
 		return false
 	end
 	if (M._run_cmd("ip -4 route show default") or ""):match("%S") then return false end

@@ -119,9 +119,7 @@ local function run(cmd)
 	return exec_ok(M._exec(cmd .. " 2>/dev/null"))
 end
 
-local function valid_ifname(n)
-	return type(n) == "string" and #n <= 15 and n:match("^[%w%-%._]+$") ~= nil
-end
+local valid_ifname = require("openwrt.util").valid_ifname
 
 local function mac_hex(mac)
 	if type(mac) ~= "string" then return nil end

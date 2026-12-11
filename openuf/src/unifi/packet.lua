@@ -130,17 +130,22 @@ function M.parse(raw, st, crypto)
 		end))
 	end
 
-	-- pkt_version = parse_uint32_be(raw, 5)  -- currently unused
+	-- The firmware's header checks (U7LR 6.8.2 mcad data_decrypt): the
+	-- version, then a payload exactly as long as the header says, in both
+	-- directions ("data size doesn't match").
+	local pkt_version = parse_uint32_be(raw, 5)
+	if pkt_version ~= PKT_VERSION then
+		error("inform: packet version " .. pkt_version .. ", expected " .. PKT_VERSION)
+	end
 	-- mac         = raw:sub(9, 14)            -- currently unused
 	local flags      = parse_uint16_be(raw, 15)
 	local iv         = raw:sub(17, 32)
 	-- data_version = parse_uint32_be(raw, 33) -- currently unused
 	local payload_len = parse_uint32_be(raw, 37)
-	local payload     = raw:sub(41, 40 + payload_len)
-
-	if #payload < payload_len then
-		error("inform: truncated payload")
+	if #raw - 40 ~= payload_len then
+		error("inform: payload is " .. (#raw - 40) .. " bytes, the header says " .. payload_len)
 	end
+	local payload = raw:sub(41)
 
 	-- Decrypt. An answer must be encrypted: the controller encrypts its reply
 	-- whenever the inform was encrypted, and openUF's always are (10.6.106
@@ -152,9 +157,21 @@ function M.parse(raw, st, crypto)
 	if bit.band(flags, FLAG_ENCRYPTED) == 0 then
 		error("inform: refusing an unencrypted response")
 	end
+	-- The answer comes in the mode the inform went out in (build: st.use_gcm).
+	-- Like the firmware, which refuses CBC once use_aes_gcm is on ("only
+	-- support gcm encrypted data") and GCM while it is off: a CBC answer to a
+	-- GCM inform is a downgrade nobody asked for.
+	local gcm = bit.band(flags, FLAG_GCM) ~= 0
+	if gcm ~= (st.use_gcm and true or false) then
+		error(gcm and "inform: refusing a GCM response to a CBC inform"
+			or "inform: refusing a CBC response to a GCM inform")
+	end
 	do
 		local key = st.authkey
-		if bit.band(flags, FLAG_GCM) ~= 0 then
+		if gcm then
+			if payload_len < 16 then
+				error("inform: GCM payload of " .. payload_len .. " bytes has no room for its tag")
+			end
 			-- AAD = full 40-byte packet header (per amd989/unifi-gateway decode_inform)
 			local aad = raw:sub(1, 40)
 			local ct  = payload:sub(1, #payload - 16)

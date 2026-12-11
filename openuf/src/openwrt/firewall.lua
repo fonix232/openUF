@@ -38,6 +38,7 @@ M._tmpname = os.tmpname
 
 M.TABLE = "bridge openuf"
 
+local util = require("openwrt.util")
 -- os.execute's success on Lua 5.1 (0) and 5.2+ (true).
 local exec_ok = require("openwrt.util").exec_ok
 

@@ -15,12 +15,26 @@
 	Exit codes: 0 = success, 1 = invalid arguments.
 ]]--
 
--- Run from wherever the controller's SSH session lands: put the install
--- directory (this file's parent) on package.path so openUF's modules load
--- by name.
+-- Run from wherever the controller's SSH session lands, so nothing is looked
+-- up relative to that directory: Lua's own search paths start with "./"
+-- (OpenWrt 25.12), which would let a state.lua, cjson.lua or cjson.so there
+-- be loaded. Drop those, then put the install directory (this file's parent)
+-- first so openUF's modules load by name.
+local function strip_cwd(path)
+	local keep = {}
+	for p in (path or ""):gmatch("[^;]+") do
+		if p:sub(1, 2) ~= "./" then keep[#keep + 1] = p end
+	end
+	return table.concat(keep, ";")
+end
+
 do
 	local dir = (debug.getinfo(1, "S").source:match("^@(.*/)") or "./"):gsub("hook/$", "")
 	if dir == "" then dir = "./" end
+	if not SYSWRAPPER_TEST_MODE then
+		package.path = strip_cwd(package.path)
+		package.cpath = strip_cwd(package.cpath)
+	end
 	package.path = dir .. "?.lua;" .. package.path
 end
 
@@ -354,4 +368,5 @@ return {
 	_set_state = function(s) state = s end,
 	_conf_state_file = conf_state_file,
 	_load_state = load_state,
+	_strip_cwd = strip_cwd,
 }

@@ -56,6 +56,8 @@
 
 local M = {}
 
+local util = require("openwrt.util")
+
 -- Seams, mirroring rrmscan.lua.
 M._popen = function(cmd)
 	local f = io.popen(cmd)

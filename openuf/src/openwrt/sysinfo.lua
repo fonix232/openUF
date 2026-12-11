@@ -7,6 +7,8 @@
 
 local M = {}
 
+local util = require("openwrt.util")
+
 -- Injectable: override in tests to return fixture file contents
 M._read_file = function(path)
 	local f = io.open(path, "r")
@@ -553,7 +555,7 @@ function M.sta_powersave(ifnames, mac)
 	mac = mac:lower()
 	if not mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then return nil end
 	for _, ifname in ipairs(ifnames) do
-		if type(ifname) == "string" and ifname:match("^[%w%.%-_]+$") then
+		if util.valid_ifname(ifname) then
 			local phy = (M._read_file("/sys/class/net/" .. ifname .. "/phy80211/name") or "")
 				:match("^%s*([%w%-_]+)")
 			if phy and not ps_tracked(phy) then return nil end
@@ -645,7 +647,7 @@ end
 M.PEER_SCAN_DONE = "openuf-peer-scan-done"
 
 function M.peer_scan_cmd(ifname)
-	if type(ifname) ~= "string" or not ifname:match("^[%w%.%-_]+$") then return nil end
+	if not util.valid_ifname(ifname) then return nil end
 	local script = M.peer_match_ucode()
 		.. 'let nl=require("nl80211");'
 		.. 'let r=nl.request(nl.const.NL80211_CMD_GET_SCAN,nl.const.NLM_F_DUMP,{dev:"' .. ifname .. '"});'

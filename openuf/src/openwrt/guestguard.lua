@@ -79,9 +79,7 @@ M.NFT_TABLE = "bridge openuf_guest"
 -- 80: uhttpd/LuCI may hold it.
 M.PORTAL_PORT = 8820
 
-local function valid_ifname(s)
-	return type(s) == "string" and s:match("^[%w%-%._]+$") ~= nil and #s <= 15
-end
+local valid_ifname = require("openwrt.util").valid_ifname
 
 -- unifi/guest.lua validated every name and address already; this re-checks
 -- the shapes, since all of it is spliced into an nft script.

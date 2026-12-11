@@ -53,9 +53,7 @@ local function is_mac(s)
 	return type(s) == "string" and s:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") ~= nil
 end
 
-local function safe_ifname(s)
-	return type(s) == "string" and s:match("^[%w%-%._]+$") ~= nil
-end
+local safe_ifname = require("openwrt.util").valid_ifname
 
 -- One policy step. carrier: true/false, or nil when it cannot be read.
 -- Returns the mode now in effect and the updated down-tick counter.

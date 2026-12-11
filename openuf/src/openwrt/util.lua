@@ -18,8 +18,11 @@ function M.is_mac(s)
 end
 
 -- A netdev name safe to splice into a script line.
+-- No leading "-", which ip/iw/tc/hostapd_cli would read as an option, and not
+-- "." or "..", which the kernel refuses and which walk out of /sys/class/net.
 function M.valid_ifname(s)
 	return type(s) == "string" and #s <= 15 and s:match("^[%w%-%._]+$") ~= nil
+		and s:sub(1, 1) ~= "-" and s ~= "." and s ~= ".."
 end
 
 -- Run an nft script (`nft -f`) through exec, the caller's os.execute seam.
