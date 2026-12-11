@@ -2119,23 +2119,23 @@ function M.run(cfg, ufhw)
 			M._populate_net_info(st, cfg)  -- the address may have moved with it
 		end
 	end
-	-- LLDP's chassis ID must be the identity MAC (ucihelper.ensure_lldp_identity).
+	-- LLDP's chassis ID must be the identity MAC: the uplink socket carries it
+	-- (ucihelper.ensure_lldp_identity), and lldpd takes its chassis id from that
+	-- socket (lldp.ensure_interfaces, below).
 	if M._ucihelper and M._ucihelper.ensure_lldp_identity then
-		local ok_l, net_c, lldp_c = pcall(M._ucihelper.ensure_lldp_identity, cfg)
-		if ok_l then
-			if net_c then
-				M._ucihelper._network_dirty = false
-				pcall(M._ucihelper.keep_dhcp_address,
-					(cfg and cfg.net and cfg.net.lan_name) or "lan", st.ip)
-				M._sysinfo._run_cmd("/etc/init.d/network reload 2>/dev/null")
-				M._populate_net_info(st, cfg)
-			end
-			if net_c or lldp_c then
-				M._sysinfo._run_cmd("/etc/init.d/lldpd restart 2>/dev/null")
-			end
+		local ok_l, net_c = pcall(M._ucihelper.ensure_lldp_identity, cfg)
+		if ok_l and net_c then
+			M._ucihelper._network_dirty = false
+			pcall(M._ucihelper.keep_dhcp_address,
+				(cfg and cfg.net and cfg.net.lan_name) or "lan", st.ip)
+			M._sysinfo._run_cmd("/etc/init.d/network reload 2>/dev/null")
+			M._populate_net_info(st, cfg)
+			-- lldpd read the socket's old MAC when it started.
+			M._sysinfo._run_cmd("/etc/init.d/lldpd restart 2>/dev/null")
 		end
 	end
-	-- lldpd on the board's ports, not on br-lan, where it hears nobody.
+	-- lldpd on the board's ports, not on br-lan, where it hears nobody, and
+	-- its chassis id from lan_cpueth.
 	local ok_lldp, err_lldp = pcall(M._lldp.ensure_interfaces, cfg)
 	if not ok_lldp then
 		io.stderr:write("inform: could not point lldpd at the ports: "

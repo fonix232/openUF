@@ -1207,14 +1207,14 @@ end
 -- so pointing it at the bridge announced some port's MAC (heimdall: ...:3b
 -- for ...:3a), a random one (a WAX220's eth0), or none at all ("local
 -- bifrost"). So: the uplink socket carries the identity MAC -- as a Linux
--- bridge's uplink port normally does -- and is lldpd's chassis interface.
--- Only for an uplink that is a bridge port. Returns network_changed,
--- lldpd_changed.
+-- bridge's uplink port normally does -- and lldp.ensure_interfaces makes it
+-- lldpd's chassis interface. Only for an uplink that is a bridge port.
+-- Returns true when it changed the network config.
 function M.ensure_lldp_identity(cfg)
 	local up = cfg and cfg.net and cfg.net.lan_cpueth
 	local pinned = cfg and cfg.net and cfg.net.identity_mac
 	local want = type(pinned) == "string" and pinned:lower() or nil
-	if not (up and want and master_of(up)) then return false, false end
+	if not (up and want and master_of(up)) then return false end
 	local cursor = get_uci().cursor()
 
 	local net_changed = false
@@ -1237,18 +1237,7 @@ function M.ensure_lldp_identity(cfg)
 			net_changed = true
 		end
 	end
-
-	local lldp_changed = false
-	if cursor:get("lldpd", "config") then
-		local cur = cursor:get("lldpd", "config", "cid_interface")
-		if type(cur) == "table" then cur = table.concat(cur, " ") end
-		if cur ~= up then
-			cursor:set("lldpd", "config", "cid_interface", up)
-			cursor:commit("lldpd")
-			lldp_changed = true
-		end
-	end
-	return net_changed, lldp_changed
+	return net_changed
 end
 
 function M.ensure_bridge_identity(cfg)
