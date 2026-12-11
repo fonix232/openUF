@@ -255,10 +255,32 @@ boards before this. The only reported port was the uplink, and uplink ports deli
 carry no `swport` — so the Port Manager had exactly one port and it was the one port that
 must never be reassigned.
 
-Two things looked broken and are not openUF's doing: `lldp_table` is empty because `lldpd`
-on the APs receives nothing (the UCG Ultra does not transmit LLDP to them, though it happily
-parses theirs), and `ethernet_table` is not sent at all — no evidence yet on what the
-controller does with it, so it stays unsent rather than guessed at.
+`ethernet_table` is not sent at all, and that is not openUF's doing: no evidence yet on what
+the controller does with it, so it stays unsent rather than guessed at. The empty `lldp_table`
+is: see the next section.
+
+### `lldp_table` was empty on every real lldpd, and its port index named the wrong socket
+
+Three faults, any one of which hid the others (upstream b0e54a5):
+
+- **The parser read a shape no lldpd prints.** `lldpctl -f json` keys each interface and chassis
+  by name (`{"wan": {"chassis": {"sw1": {...}}}}`); `lldp.lua` looked for `name`/`neighbor`
+  keys and found 0 of 3 neighbours that lldpd 1.0.22 listed in an OpenWrt 25.12 container.
+  openUF now reads `-f json0`, the fixed all-arrays form (`tests/fixtures/lldpctl_json0.json`).
+- **lldpd on a bridge hears nothing.** Link-local frames stop at the bridge's ports, so lldpd
+  bound to `br-t` sent but listed no neighbour while peers transmitted on both ports; bound to
+  the ports it listed all three. Both upstream home APs had `interface 'br-lan'`. openUF now
+  points `lldpd.config.interface` at the board's sockets at start, as the firmware runs lldpd
+  on its board ports (U7LR 6.8.2 `ubntbox`: `lldpd -d -M4 -I <lldpd.interface.N>`). Checked
+  under procd in the 25.12 image: `lldpd reload` re-binds without a restart.
+- **`local_port_idx` was the kernel ifindex.** The controller places a neighbour by that index
+  against `port_table` ([`lldp_table[]` entry](#lldp_table-entry)); on the AX3000T `wan` is
+  ifindex 3, which is `port_idx` 3 (`lan3`), so its gateway would have been filed as a downlink
+  on lan3, and a downstream neighbour could have been taken as the uplink. It is now the
+  `port_idx` of the socket lldpd names. No uplink-only filter and no private TLV: the firmware
+  has neither.
+
+Neighbour reporting is lab-validated only: nothing at the upstream test site sends LLDP to the APs.
 
 ### The Ports view's other columns
 
@@ -4648,9 +4670,11 @@ Field names from the real DTO (`OXMua`): `chassis_descr`, `chassis_id`, `local_p
 
 - `chassis_descr` comes from `chassis.descr`, **not** `chassis.name` — System Description and
   System Name are different LLDP TLVs.
-- `local_port_idx` is read from `/sys/class/net/<port>/ifindex` — this is *our own* local
-  interface, not something lldpctl reports about the neighbour, so it is a local sysfs lookup
-  rather than a protocol field. Omitted when unavailable.
+- `local_port_idx` is the `port_table` `port_idx` of the socket the neighbour was heard on, the
+  netdev lldpd names (each DSA socket is one). Omitted when that netdev is no socket. The
+  controller (10.6.106, `devmgr.o` LLDP processor) takes a wired entry whose `local_port_idx` is
+  the `is_uplink` port's as the AP's uplink and an entry on any other `port_table` index as a
+  downlink; an entry with no index is neither. A kernel ifindex here lands on an unrelated port.
 - `is_wired` is unconditionally `true` — LLDP is inherently a wired-link protocol.
 
 ### Best-effort and unverified fields

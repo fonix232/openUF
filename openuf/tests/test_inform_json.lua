@@ -90,7 +90,6 @@ local function inject_sysinfo(with_clients, with_wired, with_scan, with_radio_ca
 	-- would otherwise keep answering for the tests after it.
 	inform._lldp._run_cmd = function() return "" end
 	inform._lldp._neighbours_cache = nil
-	inform._lldp._port_idx_cache   = {}
 end
 
 -- Inject a mock ucihelper so build_json's radio/vap/stats wiring can be
@@ -218,6 +217,7 @@ local function build_dsa(opts)
 	opts = opts or {}
 	dsa_forks = {fdb_br = 0, fdb_dev = 0, uptime = 0, fdb_br_names = {}}
 	inject_sysinfo(false, false, false, false)
+	if opts.lldp then inform._lldp._run_cmd = function() return opts.lldp end end
 	local base_read = inform._sysinfo._read_file
 	local base_cmd  = inform._sysinfo._run_cmd
 	inform._sysinfo._read_file = function(path)
@@ -531,7 +531,7 @@ return {
 			inject_sysinfo(false)
 			inform._lldp._run_cmd = function(cmd)
 				if cmd:find("lldpctl") then
-					local f = io.open("tests/fixtures/lldpctl_output.json", "r")
+					local f = io.open("tests/fixtures/lldpctl_json0.json", "r")
 					local s = f:read("*a"); f:close(); return s
 				end
 				return ""
@@ -543,16 +543,40 @@ return {
 			}
 			local d = cjson.decode(inform.build_json(st, nil, ufhw))
 			local nbr = d.lldp_table[1]
-			assert_eq(nbr.chassis_id, "aa:bb:cc:dd:ee:01", "chassis_id")
-			assert_eq(nbr.port_id, "GigabitEthernet0/1", "port_id")
-			assert_eq(nbr.local_port_name, "eth0", "local_port_name (was 'port')")
-			assert_eq(nbr.port_descr, "Uplink port", "port_descr")
-			assert_contains(nbr.chassis_descr, "UniFi Switch",
+			assert_eq(#d.lldp_table, 3, "one entry per neighbour")
+			assert_eq(nbr.chassis_id, "00:00:5e:00:53:01", "chassis_id")
+			assert_eq(nbr.port_id, "00:00:5e:00:53:01", "port_id")
+			assert_eq(nbr.local_port_name, "up0", "local_port_name (was 'port')")
+			assert_eq(nbr.port_descr, "qp2", "port_descr")
+			assert_eq(nbr.chassis_descr, "Peer p2",
 				"chassis_descr comes from the System Description TLV (chassis.descr), not chassis.name")
 			assert_eq(nbr.is_wired, true, "is_wired always true for LLDP")
 			assert_true(nbr.system_name == nil, "system_name is not a real wire field")
 			assert_true(nbr.port == nil, "port is not a real wire field (renamed local_port_name)")
 			inform._lldp._run_cmd = function() return "" end
+		end
+	},
+	{
+		name = "inform json: an LLDP neighbour carries the port_idx of the DSA socket it was heard on",
+		fn = function()
+			-- The controller files the neighbour on the is_uplink port_idx as
+			-- this AP's uplink and any other as a downlink. The kernel ifindex
+			-- sent before named nothing in port_table: `wan` is ifindex 3 on
+			-- the AX3000T, which is port_idx 3, lan3 -- the gateway became a
+			-- downlink and a neighbour on a downstream socket could become the
+			-- uplink.
+			local lldp = fixture("lldpctl_json0.json"):gsub('"up0"', '"lan2"'):gsub('"up1"', '"wan"')
+			local d = build_dsa({lldp = lldp})
+			local p = by_idx(d.port_table)
+			assert_true(p[1].is_uplink, "precondition: wan is the uplink socket")
+			assert_eq(#d.lldp_table, 3, "every neighbour is reported")
+			assert_eq(d.lldp_table[1].local_port_idx, 2, "heard on lan2")
+			assert_eq(d.lldp_table[2].local_port_idx, 2, "two neighbours on one socket")
+			assert_eq(d.lldp_table[3].local_port_name, "wan", "heard on wan")
+			assert_eq(d.lldp_table[3].local_port_idx, 1, "the uplink's port_idx")
+			lldp = fixture("lldpctl_json0.json"):gsub('"up%d"', '"br-lan"')
+			d = build_dsa({lldp = lldp})
+			assert_nil(d.lldp_table[1].local_port_idx, "a netdev that is no socket names no port")
 		end
 	},
 	{

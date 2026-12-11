@@ -2133,6 +2133,12 @@ function M.run(cfg, ufhw)
 			end
 		end
 	end
+	-- lldpd on the board's ports, not on br-lan, where it hears nobody.
+	local ok_lldp, err_lldp = pcall(M._lldp.ensure_interfaces, cfg)
+	if not ok_lldp then
+		io.stderr:write("inform: could not point lldpd at the ports: "
+			.. tostring(err_lldp) .. "\n")
+	end
 	-- A default route netifd holds but the kernel lost (netmodel.lua).
 	if M._netmodel and st.netmodel_applied then
 		pcall(M._netmodel.repair_default_route, (cfg and cfg.net and cfg.net.lan_name) or "lan")

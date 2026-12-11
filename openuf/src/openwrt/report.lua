@@ -1437,14 +1437,23 @@ function M.build(ctx, st, cfg, ufhw)
 
 	-- lldp_table (field names confirmed against the real controller's OXMua
 	-- DTO -- see PROTOCOL-VALIDATION.md's outbound payload field
-	-- reference)
+	-- reference). local_port_idx is the port_table port_idx of the socket the
+	-- neighbour was heard on (lldpd names it: each DSA socket is a netdev):
+	-- the controller takes the neighbour on the is_uplink port_idx as this
+	-- AP's uplink and any other as a downlink (devmgr's LLDP processor). A
+	-- netdev that is no socket leaves it out, and the controller passes over
+	-- that entry.
+	local idx_by_name = {}
+	for _, p in ipairs(ports) do
+		if p.ifname then idx_by_name[p.ifname] = p.idx end
+	end
 	local lldp_table = {}
 	for _, nbr in ipairs(lldp_nbrs) do
 		lldp_table[#lldp_table + 1] = {
 			chassis_descr   = nbr.system_desc,
 			chassis_id      = nbr.chassis_id,
 			local_port_name = nbr.port,
-			local_port_idx  = nbr.local_port_idx,
+			local_port_idx  = idx_by_name[nbr.port],
 			is_wired        = true,  -- LLDP is inherently a wired-link protocol
 			port_id         = nbr.port_id,
 			port_descr      = nbr.port_descr,
