@@ -1601,6 +1601,12 @@ vlan_filtering backend the plan carries the addressing, as before. **Tier:** uni
 and the 25.12 rootfs with real `libuci-lua` (commit, read back with `uci show`, idempotent
 second run, DHCP revert); netifd's reload itself not exercised (no procd there).
 
+**What the AP does with it** (firmware-confirmed for BZ2 4.3.28 and U7LR 6.8.2: `ubntbox`'s
+config-apply script and `syswrapper.sh`): a missing `dhcpc.1` makes it `killall udhcpc` and
+remove the `udhcpc ... respawn` line from `/etc/inittab`; a present one re-adds that line
+(`-V ubnt -A 10 -h <hostname>`). `proto static`/`dhcp` on the management interface is the
+netifd equivalent: netifd stops or starts its own DHCP client.
+
 ### `switch.*` — per-port VLAN
 
 Appears only once the device declares switch capability. Fully mapped live 2026-07-19 by
